@@ -3,6 +3,8 @@
 CIB official-source knowledge, PKDD99 historical banking data, and an isolated EGP simulation.
 See [real-data setup and limitations](docs/real_banking_data.md) for the current workspace.
 
+The integrated [financial planning and savings assistant](docs/financial_planning.md) supports Arabic/Egyptian Arabic goals, budget summaries, balance forecasts, and saved goal reviews.
+
 ﻿# BankWise AI - Egyptian National ID OCR
 
 Local OCR pipeline for Egyptian national ID cards using EasyOCR.

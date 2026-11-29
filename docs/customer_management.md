@@ -1,0 +1,19 @@
+# Customer management (sandbox only)
+
+Staff with `customers:manage` (`admin` and `identity_reviewer`) can use the Arabic **إدارة العملاء** page. Search by username, phone or exact account number; results are paginated in groups of 50. Edit username, login phone and active status, reset a password (12–256 characters), or permanently delete a customer. This page does not edit KYC identity fields or balances.
+
+Deletion is available even for a nonzero balance or existing transactions. It requires entering the exact username and checking the explicit confirmation. The preview lists accounts/balances and the count of linked transactions. It is an irreversible database operation from this UI: user, accounts, linked transactions/deposit receipts, loans, conversations, signup challenges/application and identity request/review database records are removed atomically. Transactions involving another customer disappear from that customer's history too; their balance is preserved, with no reversal/refund. Thus deleting demo history intentionally prevents full historical reconciliation. Historical Berka data is untouched.
+
+Staff accounts and self-deletion are excluded; this is a customer management screen, not administrator management. Customers with privileged additional roles must be managed separately. Existing backup files, Git snapshots, previous exports and external OCR files are not erased by deleting the database record.
+
+Password changes and profile changes revoke sessions using the existing revocation store and supersede pending login OTP challenges. As elsewhere in this application, token revocation is process-local and does not survive an API restart; active=false and deleted users remain blocked by database checks. Deploy shared persistent revocation before production. Phone edits clear verified ownership, update the encrypted signup contact/digest when present, and invalidate the limited application token. A new number is not automatically treated as verified in real SMS mode.
+
+Endpoints under `/api/v1/customers`: GET list, PATCH `/{id}`, POST `/{id}/password`, GET `/{id}/deletion-preview`, DELETE `/{id}`. All require authenticated staff and banking demo mode. No schema migration or automatic deletion is performed. Destructive maintenance is serialized with demo writes inside a database transaction. Audit events record actor and revocation target identifiers, never passwords or phone numbers.
+
+Tests: `BANKWISE_TEST_POSTGRES=1 python -m pytest tests/integration/backend/test_customers.py` creates and removes a disposable Docker PostgreSQL instance. Never point these tests at the running demo database.
+
+## Registration search and deposit limits
+
+Use POST `/api/v1/customers/search` with `query` and optional `offset` to search a complete national ID (Arabic-Indic digits are accepted), username, phone or account number. ID lookup uses the existing keyed identity digest; it does not scan/decrypt every application or put the ID into the UI request URL. GET `/{id}/profile` returns saved final identity fields, KYC and the original OCR result when retained. Legacy accounts without registration records or originals are explicitly marked as unavailable. The UI keeps reviewed/corrected fields separate from raw OCR. Newly approved applications retain encrypted OCR results; card images continue to be removed after decision. No historical OCR output is fabricated or backfilled.
+
+Authenticated staff reads have a separate 240/minute budget and staff writes 30/minute per subject. Deposit listing no longer consumes the five-per-minute login budget, and pending deposit confirmation does not redundantly reload the account list. Login/OTP protections remain unchanged. HTTP 429 feedback uses the server Retry-After delay, without automatically retrying financial writes.

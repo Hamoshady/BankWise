@@ -140,10 +140,11 @@ class SecurityService:
                             error_code=ErrorCode.RATE_LIMITED.value, metadata={"policy": policy})
                 raise
 
-    def revoke_subject(self, actor: Optional[Principal], subject_id: str) -> None:
+    def revoke_subject(self, actor: Optional[Principal], subject_id: str, *, permission: str = SUBJECT_ADMIN_PERMISSION) -> None:
         """Invalidate every token of `subject_id` (role change, suspension, suspected theft). Needs
-        `admin:manage`. The revocation takes effect even if the audit write fails (that failure is counted and logged)."""
-        self._authorizer.require(actor, SUBJECT_ADMIN_PERMISSION, self._sink)
+        `admin:manage` by default; a trusted customer-administration caller may require
+        `customers:manage` after checking the target. Revocation takes effect even if auditing fails."""
+        self._authorizer.require(actor, permission, self._sink)
         self._tokens.revoke_subject(subject_id)
         self._audit("auth.subject_revoked", AuditOutcome.SUCCESS, actor_id=actor.subject_id,
                     metadata={"target": subject_id})

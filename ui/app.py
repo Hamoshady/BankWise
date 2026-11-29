@@ -12,12 +12,16 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent))
 from client import APIError, Client
+from loans import advisor_form, comparison, KINDS, PRIORITIES, PROFILE_LABELS
+import finance as finance_ui
 
 st.set_page_config(page_title='BankWise | مساحة العميل', page_icon='◈', layout='wide', initial_sidebar_state='expanded')
 st.markdown('<style>' + Path(__file__).with_name('style.css').read_text() + '</style>', unsafe_allow_html=True)
 S = st.session_state
-PAGES = ['نظرة عامة', 'المساعد الذكي', 'التحويلات', 'القروض', 'إدارة الحسابات', 'التحقق من الهوية', 'المعرفة والسياسات', 'البيانات البنكية الحقيقية', 'سجل العمليات']
+PAGES = ['نظرة عامة', 'المساعد الذكي', 'التحويلات', 'القروض', 'إدارة الحسابات', 'المعرفة والسياسات', 'سجل العمليات', 'التخطيط والادخار']
 LABELS = {'account_id': 'الحساب المصدر', 'beneficiary_id': 'حساب المستفيد', 'amount': 'المبلغ بالجنيه', 'months': 'مدة السداد بالشهور', 'annual_rate': 'الفائدة السنوية %'}
+LABELS.update({**PROFILE_LABELS, 'loan_type': 'نوع القرض', 'priority': 'الأولوية', 'quote_id': 'معرّف المقارنة', 'quote_version': 'نسخة المقارنة', 'offer_id': 'العرض المختار'})
+LABELS.update(finance_ui.LABELS)
 TOOLS = {'execute_transfer': 'تحويل مالي', 'open_account': 'فتح حساب', 'close_account': 'إغلاق حساب', 'create_loan_request': 'طلب قرض'}
 
 
@@ -167,7 +171,7 @@ def otp_screen():
                     S.roles = claims.get('roles', [])
                     S.expires = time.time() + result['expires_in']
                     S.kyc_pending = result.get('kyc_pending', False)
-                    S.page = 'مراجعة طلبات الهوية' if 'identity_reviewer' in S.roles else PAGES[5] if S.kyc_pending else PAGES[0] if 'customer' in S.roles else PAGES[5]
+                    S.page = 'طلبات فتح الحساب' if 'identity_reviewer' in S.roles or 'admin' in S.roles else PAGES[0] if 'customer' in S.roles else 'المعرفة والسياسات'
                     for key in ('otp_challenge', 'otp_deadline', 'otp_resend_at', 'otp_error', 'otp_development'):
                         S.pop(key, None)
                     st.rerun()
@@ -221,14 +225,14 @@ def transactions(data):
     st.caption('آخر 100 معاملة في حسابك.')
 
 
-def results_view(response):
+def results_view(response, *, context="result"):
     if response.get('trace'):
-        labels = {'security':'التحقق', 'supervisor':'المشرف', 'info':'المعلومات', 'loan':'القروض والمعرفة', 'transfer':'التحويل', 'account':'الحسابات', 'confirmation_gate':'بوابة التأكيد', 'final_response':'الإجابة', 'audit_log':'السجل', 'checkpointed_state':'حفظ الحالة'}
+        labels = {'security':'التحقق', 'supervisor':'المشرف', 'info':'المعلومات', 'finance':'التخطيط والادخار', 'loan':'القروض والمعرفة', 'transfer':'التحويل', 'account':'الحسابات', 'confirmation_gate':'بوابة التأكيد', 'final_response':'الإجابة', 'audit_log':'السجل', 'checkpointed_state':'حفظ الحالة'}
         with st.expander('كيف عالج المساعد طلبك؟'):
-            st.caption('فهم الطلب بالموديل المحلي' if response.get('planner') == 'local_llm' else 'طلب مباشر من نموذج الخدمة')
+            st.caption('فهم الطلب بالموديل المحلي' if response.get('planner') == 'local_llm' else 'فهم طلب التخطيط المالي بالعربي والمصري' if response.get('planner') == 'financial_rules' else 'طلب مباشر من نموذج الخدمة')
             if response.get('model'): st.caption(response['model'])
             st.write(' ← '.join(labels.get(node, node) for node in response['trace']))
-            chosen = {'get_statement':'كشف الحساب','get_last_withdrawals':'آخر السحوبات','get_last_deposits':'آخر الإيداعات','analyze_spending':'تحليل الإنفاق','export_statement_pdf':'كشف PDF','search_knowledge_base':'البحث في السياسات','check_eligibility':'أهلية القرض','calc_installments':'حساب القسط','check_kyc_status':'حالة الهوية','check_closing_conditions':'شروط إغلاق الحساب', **TOOLS}
+            chosen = {'get_statement':'كشف الحساب','get_last_withdrawals':'آخر السحوبات','get_last_deposits':'آخر الإيداعات','analyze_spending':'تحليل الإنفاق','export_statement_pdf':'كشف PDF','search_knowledge_base':'البحث في السياسات','check_eligibility':'أهلية القرض','calc_installments':'حساب القسط','check_kyc_status':'حالة الهوية','check_closing_conditions':'شروط إغلاق الحساب', **TOOLS, **finance_ui.TOOLS}
             selected = [chosen.get(item['tool'], item['tool']) for item in response.get('results', [])]
             if selected: st.write('الخدمات المختارة: ' + '، '.join(selected))
             st.caption('مراحل التنفيذ محفوظة ويمكن مراجعتها من سجل العمليات.')
@@ -236,7 +240,11 @@ def results_view(response):
         st.markdown(response['answer'])
     for item in response.get('results', []):
         data = item['data']
-        if data.get('citations'):
+        if item.get('tool') in finance_ui.TOOLS:
+            finance_ui.render(data)
+        elif 'offers' in data:
+            comparison(data, submit_action, context + '_' + data['quote_version'])
+        elif data.get('citations'):
             for index, source in enumerate(data['citations'], 1):
                 with st.expander(f"المصدر {index} · {source['source']}"):
                     st.write(source['excerpt'])
@@ -270,6 +278,10 @@ def submit_action(tool, arguments, message):
         response = attempt(lambda: api().chat(message, tool=tool, arguments=arguments))
     if response:
         S.last_result = response
+        if response.get('status') == 'needs_input':
+            S.conversation = response['conversation_id']
+            S.missing = response.get('missing', [])
+            S.navigate_to = 'المساعد الذكي'
         if response.get('operation'):
             S.pending = response['operation']
             S.pending_conversation = response['conversation_id']
@@ -293,6 +305,11 @@ def confirmation():
                                for ref in (a['id'], a.get('account_number', a['id']))})
                 value = labels.get(str(value), 'حساب ' + str(value) if len(str(value)) == 12 else 'حساب محفوظ')
             st.write(f"**{LABELS.get(key, key)}:** {value}")
+        if operation.get('loan_offer'):
+            offer = operation['loan_offer']
+            st.info(f"{offer['bank']} · {offer['policy_id']} — {offer['amount']} جنيه على {offer['months']} شهر")
+            st.write(f"القسط: {offer['monthly_payment']} · الرسوم المقدمة: {offer['upfront_fee']} · إجمالي السداد: {offer['total_repayment']} EGP")
+            st.caption('التأكيد ينشئ طلبًا تجريبيًا للمراجعة فقط، دون صرف أو موافقة ائتمانية.')
         st.caption('رمز التأكيد صالح لمدة 5 دقائق. الإلغاء لا يغيّر الرصيد.')
         if st.button('عرض رمز التأكيد', key='show_otp'):
             result = attempt(lambda: api().request('GET', '/api/v1/assistant/demo/otp/' + operation['id']))
@@ -341,7 +358,7 @@ def review_status_view(status):
         return
     review = status.get('review')
     if not review:
-        st.info('حسابك جاهز، لكنه يحتاج مراجعة الهوية. ارفع صور البطاقة وأرسل طلب المراجعة.')
+        st.info('حسابك غير مفعّل للخدمات المالية. تواصل مع المسؤول لمراجعة طلب فتح الحساب.')
     elif review['status'] == 'pending':
         st.info('طلبك قيد المراجعة. سيظهر قرار المسؤول هنا؛ لا تحتاج إلى إنشاء حساب جديد.')
         st.caption('رقم الطلب: ' + review['id'])
@@ -356,15 +373,14 @@ def dashboard():
     if not state:
         return
     if not state['verified']:
-        heading('أهلاً، ' + S.username.replace('_', ' '), 'حسابك الشخصي جاهز. ابدأ بقراءة بيانات بطاقتك.')
+        heading('أهلاً، ' + S.username.replace('_', ' '), 'الخدمات المالية متاحة بعد الموافقة على طلب فتح الحساب.')
         review_status_view(state)
         if st.button('تحديث حالة الحساب'):
             S.pop('statement', None)
             st.rerun()
-        st.button('رفع البطاقة', on_click=go, args=(PAGES[5],), type='primary')
         return
     heading('أهلاً، ' + S.username.replace('_', ' '), 'حساباتك، معاملاتك، وخدماتك في مكان واحد.')
-    st.markdown('<div class="hero"><span class="pill">مساحتك البنكية الذكية</span><h2>ابدأ بسؤال أو اختار خدمة.</h2><p>حوّل إلى مستفيد، راجع آخر معاملاتك، أو ارفع بطاقتك لقراءة بياناتها. كل خدمة بخطوات واضحة.</p></div>', unsafe_allow_html=True)
+    st.markdown('<div class="hero"><span class="pill">مساحتك البنكية الذكية</span><h2>ابدأ بسؤال أو اختار خدمة.</h2><p>حوّل إلى مستفيد، راجع آخر معاملاتك، أو اسأل المساعد عن خدماتك. كل خدمة بخطوات واضحة.</p></div>', unsafe_allow_html=True)
     data = snapshot()
     if 'statement' not in S:
         st.info('تعذر تحميل الأرصدة. لن نعرض أرقامًا قبل استلام البيانات من الخدمة.')
@@ -382,7 +398,6 @@ def dashboard():
     a.button('↗  تحويل جديد', use_container_width=True, on_click=go, args=(PAGES[2],))
     b.button('◈  اسأل المساعد', use_container_width=True, on_click=go, args=(PAGES[1],))
     c.button('▤  استكشف القروض', use_container_width=True, on_click=go, args=(PAGES[3],))
-    st.button('استكشف البيانات البنكية الحقيقية ↗', use_container_width=True, on_click=go, args=(PAGES[7],))
     st.divider()
     a, b = st.columns([3, 1])
     a.markdown('### أحدث المعاملات')
@@ -401,16 +416,14 @@ def dashboard():
 
 def chat_page():
     heading('مساعدك البنكي', 'اسأل بالعربي. الإجابات من السياسات بتظهر معاها المصادر.', 'YOUR BANKING COPILOT')
-    dataset = st.selectbox('مصدر معاملات المحادثة', ['حسابات المحاكاة · EGP', 'عينة Berka التاريخية · CZK'], key='chat_source', disabled=bool(S.get('pending')))
-    selected_dataset = 'berka' if 'Berka' in dataset else 'demo'
-    if S.get('chat_dataset', 'demo') != selected_dataset:
+    if S.get('chat_dataset') == 'berka':
         S.history = []
         S.pop('conversation', None)
         S.pop('missing', None)
-    S.chat_dataset = selected_dataset
+    S.chat_dataset = 'demo'
     S.setdefault('history', [])
     a, b = st.columns([4, 1])
-    a.caption('اختار مصدر البيانات أولًا. المساعد يفهم طلبك بالعربي، ويطلب أي تفاصيل ناقصة.')
+    a.caption('المساعد يفهم طلبك بالعربي، ويطلب أي تفاصيل ناقصة.')
     if b.button('محادثة جديدة', disabled=bool(S.get('pending'))):
         S.history = []
         S.pop('conversation', None)
@@ -418,13 +431,13 @@ def chat_page():
         st.rerun()
     if not S.history:
         starters = st.columns(3)
-        for column, prompt in zip(starters, ['اعرض كشف حسابي', 'ما الحد اليومي لحساب بداية؟', 'عايز كشف حساب وشروط القرض']):
+        for column, prompt in zip(starters, ['اعرض كشف حسابي', 'ما الحد اليومي لحساب بداية؟', 'عايز أحوش ٥٠ ألف في ٦ شهور']):
             if column.button(prompt, use_container_width=True, disabled=bool(S.get('pending'))):
                 send_chat(prompt)
-    for item in S.history:
+    for history_index, item in enumerate(S.history):
         with st.chat_message(item['role'], avatar='🤖' if item['role'] == 'assistant' else None):
             if item['role'] == 'assistant':
-                results_view(item['response'])
+                results_view(item['response'], context='chat_' + str(history_index))
             else:
                 st.write(item['text'])
     missing = S.get('missing', [])
@@ -439,6 +452,16 @@ def chat_page():
                     values[key] = account_picker('اختار حسابك', 'chat_account')
                 elif key == 'beneficiary_id':
                     values[key] = beneficiary_picker('المستفيد', 'chat_beneficiary')
+                elif key == 'loan_type':
+                    values[key] = st.selectbox(LABELS[key], list(KINDS), format_func=KINDS.get)
+                elif key == 'priority':
+                    values[key] = st.selectbox(LABELS[key], list(PRIORITIES), format_func=PRIORITIES.get)
+                elif key in PROFILE_LABELS:
+                    values[key] = str(st.number_input(LABELS[key], min_value=0.0, max_value=100000000.0, value=0.0))
+                elif key == 'elapsed_months':
+                    values[key] = st.number_input(LABELS[key], min_value=0, max_value=360, value=1)
+                elif key in {'goal_amount', 'monthly_expenses', 'income_received', 'saved_so_far'}:
+                    values[key] = str(st.number_input(LABELS[key], min_value=0.0, max_value=100000000.0, value=0.0))
                 elif key == 'months':
                     values[key] = st.number_input(LABELS[key], min_value=1, max_value=360, value=12)
                 else:
@@ -457,12 +480,7 @@ def chat_page():
 
 def send_chat(message, arguments=None):
     with st.spinner('المساعد بيراجع طلبك…'):
-        if S.get('chat_dataset') == 'berka':
-            body = {'message': message, 'dataset': 'berka', 'arguments': arguments or {}}
-            if S.get('conversation'): body['conversation_id'] = S.conversation
-            response = attempt(lambda: api().request('POST', '/api/v1/assistant/chat', payload=body))
-        else:
-            response = attempt(lambda: api().chat(message, arguments=arguments, conversation_id=S.get('conversation')))
+        response = attempt(lambda: api().chat(message, arguments=arguments, conversation_id=S.get('conversation')))
     if response:
         S.setdefault('history', []).extend([{'role': 'user', 'text': message}, {'role': 'assistant', 'response': response}])
         S.conversation = response['conversation_id']
@@ -491,24 +509,18 @@ def transfer_page():
 
 
 def loans_page():
-    heading('خطّط لخطوتك الجاية', 'احسب قسطًا تقديريًا، أو قدّم طلب قرض للمراجعة.', 'PLAN AHEAD')
-    first, second = st.tabs(['حاسبة الأقساط', 'طلب قرض'])
+    heading('مستشار القروض', 'قارن البنوك التجريبية واختار العرض المناسب قبل تأكيد OTP.', 'SMART LOAN ADVISOR')
+    first, second = st.tabs(['مقارنة البنوك والتوصية', 'حاسبة مستقلة'])
     with first:
+        advisor_form(submit_action)
+    with second:
         with st.form('calculator'):
-            principal = st.number_input('مبلغ التمويل · EGP', min_value=1.0, max_value=1000000.0, value=50000.0)
+            principal = st.number_input('مبلغ التمويل · EGP', min_value=1.0, max_value=1500000.0, value=50000.0)
             months = st.slider('مدة السداد بالشهور', 1, 360, 24)
             rate = st.number_input('الفائدة السنوية المفترضة %', min_value=0.0, max_value=100.0, value=15.0)
             calculate = st.form_submit_button('احسب القسط', type='primary', disabled=bool(S.get('pending')))
         if calculate:
             submit_action('calc_installments', {'amount': f'{principal:.2f}', 'months': months, 'annual_rate': str(rate)}, 'حساب القسط')
-    with second:
-        st.info('الطلب ينتقل للمراجعة فقط؛ لا توجد موافقة ائتمانية أو صرف أموال تلقائي.')
-        with st.form('loan'):
-            amount = st.number_input('المبلغ المطلوب · EGP', min_value=1.0, max_value=1000000.0, value=10000.0)
-            months = st.number_input('عدد أشهر السداد', min_value=1, max_value=360, value=12)
-            apply = st.form_submit_button('مراجعة طلب القرض', type='primary', disabled=bool(S.get('pending')))
-        if apply:
-            submit_action('create_loan_request', {'amount': f'{amount:.2f}', 'months': months}, 'تقديم طلب قرض تجريبي')
 
 
 def accounts_page():
@@ -533,119 +545,6 @@ def accounts_page():
             close = st.form_submit_button('مراجعة طلب الإغلاق', disabled=bool(S.get('pending')) or not account)
         if close:
             submit_action('close_account', {'account_id': account}, 'إغلاق حساب تجريبي')
-
-
-def identity_page():
-    state = identity_status() if 'customer' in S.roles else None
-    if state:
-        review_status_view(state)
-    if st.button('تحديث حالة الطلب'):
-        S.pop('statement', None)
-        st.rerun()
-    heading('التحقق من الهوية', 'ارفع صورتي البطاقة لقراءة البيانات وفحص اكتمالها محليًا. هذه الخطوة لا تعتمد هويتك رسميًا أو تغيّر حالة حسابك تلقائيًا.')
-    if 'identity_processor' not in S.roles:
-        st.info('خدمة فحص البطاقة غير مفعّلة لهذا الحساب. اطلب تفعيل الخدمة من مسؤول التطبيق، أو ادخل بحسابك الشخصي المفعّل.')
-        return
-    with st.form('identity_upload'):
-        a, b = st.columns(2)
-        front = a.file_uploader('صورة الوجه الأمامي', type=['jpg', 'jpeg', 'png'])
-        back = b.file_uploader('صورة الوجه الخلفي', type=['jpg', 'jpeg', 'png'])
-        st.caption('صوّر البطاقة كاملة بإضاءة جيدة ومن غير انعكاسات. JPG أو PNG، بحد أقصى 5 ميجابايت لكل صورة.')
-        submit = st.form_submit_button('فحص الهوية', type='primary')
-        consent = st.checkbox('أوافق على إرسال الصور والقراءة للمسؤول لمراجعتها، وحفظها مشفّرة للمراجعة. تنتهي صلاحية الطلب بعد 7 أيام وتُحذف الأدلة عند اتخاذ القرار أو تنظيف الطلب المنتهي')
-        send_review = st.form_submit_button('إرسال طلب مراجعة الهوية', disabled=bool(state and (state['verified'] or (state.get('review') or {}).get('status')=='pending')))
-    if send_review:
-        if not consent or not front or not back:
-            st.warning('ارفع صورتي البطاقة ووافق على إرسالها للمراجعة.')
-        else:
-            with st.spinner('جاري قراءة البطاقة وإرسالها للمراجعة…'):
-                sent = attempt(lambda: api().request('POST', '/api/v1/identity/reviews',
-                    files={'front': ('front.'+front.name.split('.')[-1],front.getvalue(),front.type),
-                           'back': ('back.'+back.name.split('.')[-1],back.getvalue(),back.type)}))
-            if sent:
-                S.pop('identity_result', None)
-                st.rerun()
-    if submit:
-        if not front or not back:
-            st.warning('ارفع الصورتين الأول.')
-        elif max(front.size, back.size) > 5 * 1024 * 1024:
-            st.error('كل صورة لازم تكون 5 MB أو أقل.')
-        else:
-            S.pop('identity_result', None)
-            with st.spinner('جاري فحص الصور محليًا…'):
-                result = attempt(lambda: api().request('POST', '/api/v1/identity/extract',
-                    files={'front': ('front.' + front.name.split('.')[-1], front.getvalue(), front.type),
-                           'back': ('back.' + back.name.split('.')[-1], back.getvalue(), back.type)}))
-            if result:
-                S.identity_result = result
-    result = S.get('identity_result')
-    if result:
-        st.markdown('### البيانات المقروءة من بطاقتك')
-        st.caption('راجع كل حقل مع البطاقة الأصلية. الحقل غير المقروء لن يتم تخمينه. الفحص وحده لا يحفظ الصور أو النص في قاعدة البيانات. الإرسال للمراجعة يتم فقط بموافقتك.')
-        labels = {'first_name':'الاسم الأول', 'other_names':'باقي الاسم', 'address_line1':'العنوان',
-                  'address_line2':'تكملة العنوان', 'national_id':'الرقم القومي', 'birth_date':'تاريخ الميلاد',
-                  'gender':'النوع', 'job':'المهنة', 'religion':'الديانة', 'marital_status':'الحالة الاجتماعية',
-                  'issue_date':'تاريخ الإصدار', 'expiry_date':'تاريخ الانتهاء'}
-        fields = result.get('fields', {})
-        st.dataframe([{'البيان': label, 'القراءة': fields.get(key) or 'لم تتم قراءته بوضوح'}
-                      for key, label in labels.items()], hide_index=True, use_container_width=True)
-        derived = result.get('derived', {}).get('birth_date_from_national_id')
-        if derived:
-            st.write('تاريخ الميلاد المستنتج من الرقم القومي: ' + derived)
-            st.caption('هذه قيمة مشتقة من الرقم المقروء، وليست قراءة لتاريخ مطبوع مستقل.')
-        decision = result.get('summary', {}).get('decision', {}).get('status')
-        st.info({'VERIFIED':'اجتازت القراءة فحوص الاتساق؛ هذا ليس إثباتًا لأصالة البطاقة.',
-                 'RETRY':'تحتاج الصور إلى إعادة تصوير أوضح.', 'REJECTED':'لم تجتز القراءة فحوص الاتساق.',
-                 'MANUAL_REVIEW':'تحتاج النتيجة إلى مراجعة بشرية.'}.get(decision, 'راجع البيانات المقروءة قبل استخدامها.'))
-        if st.button('مسح نتيجة البطاقة'):
-            S.pop('identity_result', None)
-            st.rerun()
-
-
-def reviewer_page():
-    heading('مراجعة طلبات الهوية', 'راجع الصور والبيانات قبل تفعيل خدمات الحساب داخل التطبيق.')
-    if st.button('تحديث الطلبات'):
-        S.pop('review_evidence', None)
-        st.rerun()
-    result = attempt(lambda: api().request('GET', '/api/v1/identity/reviews'))
-    rows = (result or {}).get('reviews', [])
-    if not rows:
-        st.info('لا توجد طلبات بانتظار المراجعة.')
-        return
-    items = {r['id']: r for r in rows}
-    selected = st.selectbox('اختار طلبًا', list(items), format_func=lambda key: items[key]['username']+' · '+items[key]['created_at'][:16])
-    if st.button('عرض الصور والبيانات'):
-        S.review_evidence = attempt(lambda: api().request('GET','/api/v1/identity/reviews/'+selected))
-    evidence = S.get('review_evidence')
-    if evidence and evidence['id'] == selected:
-        a,b = st.columns(2)
-        a.image(base64.b64decode(evidence['front']),caption='الوجه الأمامي')
-        b.image(base64.b64decode(evidence['back']),caption='الوجه الخلفي')
-        labels={'first_name':'الاسم الأول','other_names':'باقي الاسم','national_id':'الرقم القومي','birth_date':'الميلاد',
-                'address_line1':'العنوان','address_line2':'تكملة العنوان','job':'المهنة','gender':'النوع','religion':'الديانة',
-                'marital_status':'الحالة الاجتماعية','issue_date':'الإصدار','expiry_date':'الانتهاء'}
-        st.dataframe([{'البيان':labels.get(k,k),'القراءة':v or 'غير مقروء'} for k,v in evidence['result']['fields'].items()],hide_index=True)
-        derived = evidence['result'].get('derived', {}).get('birth_date_from_national_id')
-        if derived:
-            st.write('تاريخ الميلاد المستنتج من الرقم القومي: ' + derived)
-        st.caption('القراءة الآلية قد تخطئ. الموافقة هنا تفعّل حساب المحاكاة فقط، ولا توثّق البطاقة لدى جهة رسمية.')
-        with st.form('review_decision'):
-            decision = st.selectbox('القرار',['موافقة وتفعيل الحساب','طلب إعادة الإرسال'])
-            reasons={'راجعت الصور والبيانات':'checked','الصور غير واضحة':'unclear_images','البيانات غير متسقة':'inconsistent_data','البطاقة منتهية':'expired_card'}
-            reason=st.selectbox('سبب القرار',list(reasons))
-            checked=st.checkbox('راجعت صور البطاقة والبيانات وأؤكد هذا القرار')
-            apply=st.form_submit_button('حفظ القرار',type='primary')
-        if apply:
-            approved=decision=='موافقة وتفعيل الحساب'
-            if not checked or (approved != (reasons[reason]=='checked')):
-                st.warning('أكد المراجعة واختر سببًا مناسبًا للقرار.')
-            else:
-                done=attempt(lambda: api().request('POST','/api/v1/identity/reviews/'+selected+'/decision',
-                    payload={'decision':'approved' if approved else 'rejected','reason':reasons[reason]}))
-                if done:
-                    S.pop('review_evidence', None)
-                    S.flash='تم حفظ القرار وتحديث حالة الحساب.'
-                    st.rerun()
 
 
 def knowledge_page():
@@ -695,61 +594,6 @@ def historical_result(data):
         st.bar_chart(frame, color=['#238777', '#d1a35a'])
     st.dataframe([{'التاريخ':r['created_at'], 'الحركة':r['operation'], 'الاتجاه':r['direction'], 'المبلغ · CZK':money(r['amount']), 'الرصيد بعدها · CZK':money(r['balance']), 'التصنيف الأصلي':r['category'], 'المعرف':r['id']} for r in data['transactions']], hide_index=True, use_container_width=True)
     st.caption(f"{data['total_transactions']:,} معاملة مطابقة · عرض حتى 100 معاملة ابتداءً من {data['offset'] + 1}")
-
-
-def historical_page():
-    from urllib.parse import urlencode
-    heading('سجل مالي حقيقي. رؤية أوضح.', 'بيانات PKDD99 / CTU الأصلية للتحليل والاستكشاف، بعملتها وتواريخها التاريخية.', 'REAL DATA / RESEARCH WORKSPACE')
-    st.markdown('<div class="hero"><span class="pill">BERKA · HISTORICAL DATA</span><h2>كل حركة وراها قصة.</h2><p>استكشف التدفقات الشهرية، راجع المعاملات، وافهم تاريخ الحساب من بيانات بنكية منشورة للبحث.</p></div>', unsafe_allow_html=True)
-    if 'research_base' not in S:
-        S.research_base = attempt(lambda: api().request('GET', '/api/v1/assistant/history'))
-    base = S.get('research_base')
-    if not base:
-        st.info('لم تُخصّص عينة بحثية لهذا المستخدم بعد. تخصيص العينات يتم بواسطة مشغّل المشروع.')
-        if st.button('إعادة تحميل العينة'): S.pop('research_base', None); st.rerun()
-        return
-    counts = base.get('dataset_counts', {})
-    a, b, c, d = st.columns(4)
-    a.metric('معاملات في المصدر', f"{counts.get('trans', 0):,}")
-    b.metric('عملاء مجهّلون', f"{counts.get('client', 0):,}")
-    c.metric('حسابات في المصدر', f"{counts.get('account', 0):,}")
-    d.metric('قروض تاريخية', f"{counts.get('loan', 0):,}")
-    st.caption('الأعداد تخص كامل المصدر؛ الحسابات المتاحة أدناه هي العينات المخصصة لدخولك فقط. بيانات CIB موجودة في مكتبة السياسات بشكل مستقل.')
-    accounts = {int(a['id']):a for a in base['accounts']}
-    with st.form('history_filters'):
-        selected = st.selectbox('الحساب البحثي', list(accounts), format_func=lambda n:f"حساب {n} · عميل مجهّل {accounts[n]['client_id']}")
-        left, right = st.columns(2)
-        start = left.text_input('من تاريخ (اختياري)', placeholder='1998-01-01')
-        end = right.text_input('إلى تاريخ (اختياري)', placeholder='1998-12-31')
-        page = st.number_input('رقم صفحة المعاملات', min_value=1, max_value=1001, value=1, step=1)
-        search = st.form_submit_button('عرض الحركة', type='primary')
-    if search:
-        from datetime import date
-        try:
-            filters = {'account_id':selected, 'offset':(page-1)*100}
-            for key,value in (('start',start),('end',end)):
-                if value.strip(): filters[key]=date.fromisoformat(value.strip()).isoformat()
-            if start and end and filters['start'] > filters['end']: raise ValueError()
-        except ValueError:
-            st.error('اكتب تاريخًا صحيحًا بصيغة YYYY-MM-DD، وبداية قبل النهاية.')
-        else:
-            result = attempt(lambda: api().request('GET', '/api/v1/assistant/history?' + urlencode(filters)))
-            if result:
-                S.research_result = result
-                S.pop('research_pdf', None)
-    data = S.get('research_result', base)
-    historical_result(data)
-    if data['loans']:
-        with st.expander('القروض التاريخية لهذا الحساب'):
-            st.dataframe(data['loans'], hide_index=True, use_container_width=True)
-            st.caption('A: منتهٍ دون مشاكل؛ B: منتهٍ غير مسدد؛ C: جارٍ منتظم؛ D: جارٍ مع مديونية. الحالة تعكس زمن البيانات وليست قرارًا حاليًا.')
-    if st.button('تجهيز كشف العينة PDF'):
-        S.research_pdf = attempt(lambda: api().request('GET', '/api/v1/assistant/history/statement.pdf?account_id=' + str(data['selected_account_id']), binary=True))
-    if S.get('research_pdf'):
-        st.download_button('تحميل كشف العينة', S.research_pdf, 'berka-research-statement.pdf', 'application/pdf')
-        st.caption('التصدير يعرض أحدث 100 معاملة للحساب دون فلاتر الفترة.')
-    st.link_button('مصدر البيانات وتوثيقها ↗', base['source_url'])
-
 
 
 def load_beneficiaries():
@@ -822,13 +666,15 @@ else:
     with st.sidebar:
         brand()
         st.caption('خدماتك')
-        pages = PAGES if 'customer' in S.roles else [PAGES[5], PAGES[6]]
+        pages = PAGES if 'customer' in S.roles else ['المعرفة والسياسات']
         if 'identity_reviewer' in S.roles or 'admin' in S.roles:
-            pages = ['طلبات فتح الحساب', 'مراجعة طلبات الهوية'] + pages
+            pages = ['إدارة العملاء', 'طلبات فتح الحساب'] + pages
         if 'demo_treasurer' in S.roles or 'admin' in S.roles:
             pages = ['إيداع تجريبي'] + pages
         if S.get('navigate_to'):
             S.page = S.pop('navigate_to')
+        if S.get('page') not in pages:
+            S.page = pages[0]
         st.radio('التنقل', pages, key='page', label_visibility='collapsed')
         st.divider()
         st.markdown('<span class="pill demo-pill">محاكاة مصرفية · لا أموال حقيقية</span>', unsafe_allow_html=True)
@@ -838,7 +684,7 @@ else:
             if st.button('اعرض آخر طلباتي'):
                 result = attempt(lambda: api().request('GET', '/api/v1/assistant/recent-conversations'))
                 if result: S.recent_conversations = result['conversations']
-            recent = S.get('recent_conversations', [])
+            recent = [r for r in S.get('recent_conversations', []) if r.get('dataset', 'demo') != 'berka']
             if recent:
                 labels = {'completed':'مكتمل', 'needs_input':'بيانات ناقصة', 'awaiting_confirmation':'ينتظر تأكيدك', 'cancelled':'ملغي', 'expired':'انتهت صلاحيته'}
                 selected = st.selectbox('اختار الطلب', range(len(recent)), format_func=lambda i: recent[i]['updated_at'][:16].replace('T',' ') + ' · ' + labels.get(recent[i]['status'], 'طلب سابق'))
@@ -847,6 +693,7 @@ else:
                     result = attempt(lambda: api().request('GET', '/api/v1/assistant/conversations/' + conversation))
                     if result:
                         S.conversation = conversation
+                        S.history = [{'role': 'assistant', 'response': result}]
                         S.missing = result.get('missing', [])
                         S.pending = result.get('operation')
                         S.pending_conversation = conversation
@@ -878,8 +725,9 @@ else:
         if st.button('إخفاء الإشعار'):
             S.pop('receipt', None)
             st.rerun()
-    handlers = dict(zip(PAGES, [dashboard, chat_page, transfer_page, loans_page, accounts_page, identity_page, knowledge_page, historical_page, audit_page]))
-    handlers['مراجعة طلبات الهوية'] = reviewer_page
+    handlers = dict(zip(PAGES, [dashboard, chat_page, transfer_page, loans_page, accounts_page, knowledge_page, audit_page, lambda: finance_ui.page(api, attempt, results_view)]))
+    import customers
+    handlers['إدارة العملاء'] = lambda: customers.page(api())
     handlers['طلبات فتح الحساب'] = lambda: onboarding.staff_reviews(api())
     handlers['إيداع تجريبي'] = lambda: onboarding.deposits(api())
     if 'customer' in S.roles and S.page in [PAGES[2], PAGES[3], PAGES[4]]:
@@ -888,7 +736,7 @@ else:
             handlers[S.page]()
         elif state:
             review_status_view(state)
-            st.button('متابعة طلب الهوية', on_click=go, args=(PAGES[5],), type='primary')
+            st.caption('تابع طلب فتح الحساب مع المسؤول. الخدمات متاحة بعد الموافقة.')
     else:
         handlers[S.page]()
     if S.get('last_result') and not S.get('pending'):

@@ -276,3 +276,38 @@ def test_replayed_legacy_transfer_receipt_gets_reference(assistant):
     assert replay['result']['reference'] == reference
     with api.db.session() as session:
         assert session.scalar(select(func.count()).select_from(DemoTransaction)) == 1
+
+
+def test_loan_comparison_otp_and_concurrent_replay(assistant):
+    from bankwise.database.models import DemoLoan
+    api = assistant
+    quote_response = api.client.post('/api/v1/assistant/chat', headers=api.headers(), json={
+        'message': 'قارن قروض عربية', 'tool': 'compare_loan_offers', 'arguments': {
+            'loan_type': 'car', 'amount': '200000', 'months': 60, 'priority': 'lowest_total',
+            'monthly_income': '20000', 'existing_installments': '3000', 'living_expenses': '8000', 'emergency_buffer': '2000'}})
+    assert quote_response.status_code == 200, quote_response.text
+    quote = quote_response.json()['results'][0]['data']
+    assert quote['recommendation']['policy_id'] == 'C-car'
+    args = {'quote_id': quote['quote_id'], 'quote_version': quote['quote_version'], 'offer_id': 'C-car'}
+    body = {'message': 'اختيار العرض', 'tool': 'create_loan_request', 'arguments': args}
+    assert api.client.post('/api/v1/assistant/chat', headers=api.headers('bob'), json=body).status_code == 404
+    response = api.client.post('/api/v1/assistant/chat', headers=api.headers(), json=body)
+    assert response.status_code == 200, response.text
+    operation = response.json()['operation']
+    assert operation['loan_offer']['policy_id'] == 'C-car'
+    code = api.client.get('/api/v1/assistant/demo/otp/' + operation['id'], headers=api.headers()).json()['otp']
+    with api.db.session() as session:
+        assert session.scalar(select(func.count()).select_from(DemoLoan)) == 0
+    headers = api.headers()
+    def confirm(_):
+        return api.client.post('/api/v1/assistant/operations/' + operation['id'] + '/confirm', headers=headers,
+                               json={'approved': True, 'otp': code})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(confirm, range(2)))
+    assert [r.status_code for r in results] == [200, 200]
+    assert results[0].json()['result'] == results[1].json()['result']
+    with api.db.session() as session:
+        assert session.scalar(select(func.count()).select_from(DemoLoan)) == 1
+        loan = session.scalar(select(DemoLoan))
+        assert loan.details['offer']['policy_id'] == 'C-car' and loan.details['status'] == 'DRAFT_ONLY'
+        assert session.get(DemoAccount, UUID(api.demo_accounts['alice'])).balance == 1000000

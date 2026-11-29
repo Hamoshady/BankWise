@@ -40,3 +40,6 @@ langgraph>=1.2.20,<2
 reportlab>=4.4,<6
 
 cryptography>=44,<47
+
+# Deterministic policy retrieval for the fictional multi-bank loan advisor
+scikit-learn>=1.3,<2

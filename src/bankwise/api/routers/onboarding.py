@@ -27,7 +27,8 @@ from bankwise.database.accounts import create_user
 from bankwise.database.models import OnboardingApplication as Application, SignupChallenge, DemoDeposit, DemoCustomer, DemoAccount, DemoTransaction, User, UserRole
 
 router = APIRouter(prefix='/api/v1/onboarding', tags=['onboarding'])
-treasurer = principal_for('demo:deposit', 'auth_attempt')
+treasurer = principal_for('demo:deposit', 'staff_write')
+treasurer_read = principal_for('demo:deposit', 'staff_read')
 
 def now(): return datetime.now(timezone.utc)
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
@@ -104,7 +105,7 @@ def phone(body: Phone, request: Request, session=Depends(get_session), security=
             if row is None:
                 row = Application(phone_digest=key, encrypted_data=encode(request, {'phone': value}), expires_at=now()+timedelta(days=7))
                 session.add(row); session.flush()
-            if row.status == 'expired':
+            if row.status == 'expired' or (row.status == 'cancelled' and row.user_id is None):
                 row.encrypted_data = encode(request, {'phone': value})
             last = session.scalar(select(SignupChallenge).where(SignupChallenge.application_id == row.id).order_by(SignupChallenge.created_at.desc()))
             if last and (now()-last.created_at).total_seconds() < OTP_RESEND_COOLDOWN_SECONDS:
@@ -147,7 +148,9 @@ def phone_verify(body: OTP, request: Request, session=Depends(get_session), secu
         else:
             row = session.scalar(select(Application).where(Application.id == ch.application_id).with_for_update())
             ch.used = True
-            if row.status == 'expired':
+            if row.status == 'expired' or (row.status == 'cancelled' and row.user_id is None):
+                row.reason = None
+                row.identity_digest = None
                 # A fresh OTP permits restarting the expired application; no previous evidence is restored.
                 row.status = 'draft'; row.expires_at = now()+timedelta(days=7)
                 # phone was supplied by the verified challenge's start request.
@@ -347,13 +350,14 @@ def decide(app_id: UUID, body: Decision, request: Request, principal=Depends(rev
             row.status = body.decision
         row.reason = body.reason; row.reviewer_id = UUID(principal.subject_id)
         if body.decision != 'needs_information':
-            data.pop('front', None); data.pop('back', None); data.pop('ocr', None)
+            data.pop('front', None); data.pop('back', None)
+            if body.decision != 'approved': data.pop('ocr', None)
             row.encrypted_data = encode(request, data)
         security.record_access('onboarding.' + row.status, principal.subject_id)
         return view(row)
 
 @router.get('/deposit/accounts')
-def deposit_accounts(request: Request, principal=Depends(treasurer), session=Depends(get_session), security=Depends(get_security)):
+def deposit_accounts(request: Request, principal=Depends(treasurer_read), session=Depends(get_session), security=Depends(get_security)):
     sandbox(request)
     rows = session.execute(select(DemoAccount, User.username).join(User, User.id==DemoAccount.owner_id).join(DemoCustomer, DemoCustomer.owner_id==User.id).where(User.active.is_(True), DemoCustomer.verified.is_(True), DemoAccount.status=='open').order_by(User.username, DemoAccount.id)).all()
     security.record_access('demo.deposit_accounts_read', principal.subject_id)

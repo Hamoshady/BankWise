@@ -140,7 +140,7 @@ def test_missing_beneficiary_never_reaches_api(app):
 def test_all_pages_render_without_exceptions(app):
     at, _ = app
     login(at)
-    for page in ['المساعد الذكي', 'التحويلات', 'القروض', 'إدارة الحسابات', 'التحقق من الهوية', 'المعرفة والسياسات', 'سجل العمليات']:
+    for page in ['المساعد الذكي', 'التحويلات', 'القروض', 'إدارة الحسابات', 'المعرفة والسياسات', 'سجل العمليات']:
         at.radio[0].set_value(page).run()
         assert not at.exception, page
 
@@ -184,28 +184,17 @@ def test_transport_sanitizes_server_errors(monkeypatch):
     assert 'synthetic-secret' not in str(error.value)
 
 
-def test_historical_workspace_and_date_validation(app, monkeypatch):
+def test_historical_section_removed(app):
     at, calls = app
-    original = Client.request
-    def request(self, method, path, **kwargs):
-        if path.startswith('/api/v1/assistant/history'):
-            calls.append((method,path,kwargs))
-            return {'notice':'Historical research only', 'accounts':[{'id':'1','client_id':1}],
-                    'dataset_counts':{'trans':1056320,'client':5369,'account':4500,'loan':682},
-                    'latest_balance':'1000.00','incoming_total':'200.00','outgoing_total':'50.00',
-                    'as_of':'1998-12-31','monthly':[{'month':'1998-12','credit':'200','debit':'50'}],
-                    'transactions':[],'total_transactions':0,'offset':0,'loans':[],
-                    'selected_account_id':1,'source_url':'https://relational.fel.cvut.cz/dataset/Financial'}
-        return original(self,method,path,**kwargs)
-    monkeypatch.setattr(Client,'request',request)
     login(at)
-    at.radio[0].set_value('البيانات البنكية الحقيقية').run()
+    assert 'البيانات البنكية الحقيقية' not in at.radio[0].options
+    assert not any('استكشف البيانات البنكية' in b.label for b in at.button)
+    at.session_state['navigate_to'] = 'البيانات البنكية الحقيقية'
+    at.run()
     assert not at.exception
-    assert any(m.value=='1,056,320' for m in at.metric)
-    next(t for t in at.text_input if t.label=='من تاريخ (اختياري)').set_value('invalid')
-    button(at,'عرض الحركة').click().run()
-    assert at.error and not at.exception
-    assert len([p for _,p,_ in calls if isinstance(p,str) and p.startswith('/api/v1/assistant/history')])==1
+    at.radio[0].set_value('المساعد الذكي').run()
+    assert not at.exception
+    assert not any(s.label == 'مصدر معاملات المحادثة' for s in at.selectbox)
 
 
 def test_restore_previous_request(app):
@@ -237,17 +226,15 @@ def test_signup_starts_with_phone_and_returns_to_login(app):
     assert not at.exception and not at.session_state['signup']
 
 
-def test_identity_fields_can_be_cleared_from_session(app):
+def test_removed_identity_pages_and_stale_navigation(app):
     at, _ = app
     login(at)
-    at.session_state['roles'] = ['customer','identity_processor']
-    at.session_state['identity_result'] = {'fields':{'first_name':'اختبار'}, 'summary':{'decision':{'status':'MANUAL_REVIEW'}}}
-    at.radio[0].set_value('التحقق من الهوية').run()
+    at.session_state['navigate_to'] = 'التحقق من الهوية'
+    at.run()
     assert not at.exception
-    assert len(at.get('file_uploader'))==2
-    assert 'اختبار' in at.dataframe[0].value.to_string()
-    button(at, 'مسح نتيجة البطاقة').click().run()
-    assert 'identity_result' not in at.session_state
+    assert 'التحقق من الهوية' not in at.radio[0].options
+    assert 'مراجعة طلبات الهوية' not in at.radio[0].options
+    assert not at.get('file_uploader')
 
 
 def test_new_customer_lands_on_identity_without_statement_error(app, monkeypatch):
@@ -260,12 +247,12 @@ def test_new_customer_lands_on_identity_without_statement_error(app, monkeypatch
         return result
     monkeypatch.setattr(Client, 'request', request)
     login(at)
-    assert at.session_state['page']=='التحقق من الهوية'
+    assert at.session_state['page']=='نظرة عامة'
     assert not at.error
     assert not any(method=='chat' and tool=='get_statement' for method,tool,_ in calls)
     at.radio[0].set_value('نظرة عامة').run()
     assert not at.error
-    assert any(b.label=='رفع البطاقة' for b in at.button)
+    assert not any(b.label=='رفع البطاقة' for b in at.button)
 
 
 def test_pending_customer_sees_status_then_live_activation(app, monkeypatch):
@@ -279,42 +266,29 @@ def test_pending_customer_sees_status_then_live_activation(app, monkeypatch):
     login(at)
     assert not at.error and any('قيد المراجعة' in i.value for i in at.info)
     at.radio[0].set_value('التحويلات').run()
-    assert not at.error and any(b.label=='متابعة طلب الهوية' for b in at.button)
+    assert not at.error and not any(b.label=='متابعة طلب الهوية' for b in at.button)
+    assert not any(b.label=='مراجعة التحويل' for b in at.button)
     current['verified']=True
     at.radio[0].set_value('نظرة عامة').run()
     assert not at.error and at.metric[0].value=='1'
 
 
-def test_reviewer_queue_approval_requires_confirmation(app,monkeypatch):
-    import io
-    from PIL import Image
-    at,calls=app
-    output=io.BytesIO();Image.new('RGB',(20,20),'white').save(output,format='PNG')
-    encoded=base64.b64encode(output.getvalue()).decode()
-    original=Client.request
-    pending=[{'id':'request-1','username':'customer_test','created_at':'2026-11-17T10:00:00'}]
-    def request(self,method,path,**kwargs):
-        if path.endswith('/reviews'): return {'reviews':pending.copy()}
-        if path.endswith('/reviews/request-1'):
-            return {'id':'request-1','front':encoded,'back':encoded,'result':{'fields':{'first_name':'اختبار'}}}
-        if path.endswith('/decision'):
-            calls.append((method,path,kwargs));pending.clear();return {'status':'approved','verified':True}
-        result=original(self,method,path,**kwargs)
+def test_reviewer_lands_on_signup_reviews(app, monkeypatch):
+    at, calls = app
+    original = Client.request
+    def request(self, method, path, **kwargs):
+        if path == '/api/v1/onboarding/reviews': return {'applications': []}
+        result = original(self, method, path, **kwargs)
         if path.endswith('/login/otp/verify'):
-            claims=base64.urlsafe_b64encode(json.dumps({'roles':['identity_reviewer']}).encode()).decode().rstrip('=')
-            result['access_token']='header.'+claims+'.signature'
+            claims = base64.urlsafe_b64encode(json.dumps({'roles':['identity_reviewer']}).encode()).decode().rstrip('=')
+            result['access_token'] = 'header.' + claims + '.signature'
         return result
-    monkeypatch.setattr(Client,'request',request)
+    monkeypatch.setattr(Client, 'request', request)
     login(at)
-    button(at,'عرض الصور والبيانات').click().run()
-    button(at,'حفظ القرار').click().run()
-    assert at.warning
-    assert not any(path.endswith('/decision') for _,path,_ in calls if isinstance(path,str))
-    at.checkbox[0].check()
-    button(at,'حفظ القرار').click().run()
     assert not at.exception
-    assert any(path.endswith('/decision') for _,path,_ in calls if isinstance(path,str))
-    assert 'review_evidence' not in at.session_state
+    assert at.session_state['page'] == 'طلبات فتح الحساب'
+    assert 'مراجعة طلبات الهوية' not in at.radio[0].options
+    assert 'التحقق من الهوية' not in at.radio[0].options
 
 
 def test_real_delivery_hides_development_button(app):

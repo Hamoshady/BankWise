@@ -5,6 +5,7 @@
 # no other role has it, and the role is not a default for anyone.
 
 permissions:
+  - customers:manage
   - onboarding:own
   - demo:deposit
   - identity:approve_account
@@ -42,6 +43,7 @@ roles:
   demo_treasurer:
     - demo:deposit
   admin:
+    - customers:manage
     - "admin:*"
     - demo:deposit
     - identity:approve_account
@@ -49,4 +51,5 @@ roles:
     - identity:process
 
   identity_reviewer:
+    - customers:manage
     - identity:approve_account

@@ -1,6 +1,7 @@
 """Signup wizard and staff tools. Every mutation is authorized again by the API."""
 import base64
 import time
+import math
 from datetime import date
 from uuid import uuid4
 import streamlit as st
@@ -28,13 +29,38 @@ def reset():
     for key in list(st.session_state):
         if str(key).startswith('ob_'): del st.session_state[key]
 
+@st.fragment(run_every=1)
+def phone_form():
+    S = st.session_state
+    remaining = max(0, math.ceil(S.get('ob_send_available_at', 0) - time.time()))
+    with st.form('ob_phone_form'):
+        phone = st.text_input('رقم الموبايل المصري', placeholder='010xxxxxxxx', key='ob_phone')
+        start = st.form_submit_button('إرسال كود التسجيل', disabled=remaining > 0)
+        if remaining:
+            st.caption(f'يمكنك طلب كود جديد بعد {remaining} ثانية.')
+    if start:
+        try:
+            result = Client().request('POST', ROOT+'/phone', payload={'phone':phone})
+        except APIError as error:
+            if error.status != 429:
+                st.error(str(error))
+                return
+            S.ob_send_available_at = time.time() + (error.retry_after_seconds or 60)
+            st.rerun()
+        S.ob_challenge = result
+        S.ob_sent_at = time.time()
+        S.ob_send_available_at = time.time() + result.get('resend_after_seconds', 60)
+        st.rerun()
+
 def wizard(*, authenticated=False):
     st.title('طلب فتح حساب' if not authenticated else 'متابعة طلب فتح الحساب')
     st.caption('حساب محاكاة بالجنيه المصري · يبدأ بصفر بعد الموافقة · لا أموال حقيقية')
     try:
         _wizard(authenticated)
     except APIError as error:
-        if error.status == 401 and error.code != 'otp_failed':
+        if error.status == 429:
+            st.caption(f'يمكنك المحاولة مجددًا بعد {error.retry_after_seconds or 60} ثانية.')
+        elif error.status == 401 and error.code != 'otp_failed':
             reset()
             if authenticated:
                 st.warning('تغيّرت حالة الطلب أو انتهت الجلسة. سجّل الخروج ثم ادخل مجددًا؛ ربما تم تفعيل حسابك.')
@@ -51,12 +77,7 @@ def _wizard(authenticated):
     if not S.get('ob_token'):
         st.markdown('### 1 · رقم الموبايل')
         st.caption('لو عندك مسودة، استخدم نفس الرقم لاستكمالها بعد التحقق. لو أنشأت بيانات الدخول، يمكنك الدخول لمتابعة الطلب.')
-        with st.form('ob_phone_form'):
-            phone = st.text_input('رقم الموبايل المصري', placeholder='010xxxxxxxx', key='ob_phone')
-            start = st.form_submit_button('إرسال كود التسجيل')
-        if start:
-            result = Client().request('POST',ROOT+'/phone',payload={'phone':phone})
-            S.ob_challenge = result; S.ob_sent_at = time.time()
+        phone_form()
         if S.get('ob_challenge'):
             ch = S.ob_challenge
             if ch.get('development_otp'):
@@ -81,6 +102,11 @@ def _wizard(authenticated):
         if app['status']=='pending_review': st.write('طلبك بانتظار مراجعة المسؤول. الخدمات البنكية غير متاحة حتى التفعيل.')
         elif app['status']=='active': st.success('حسابك اتفعّل. سجّل الدخول من جديد لفتح الخدمات البنكية.')
         elif app['status']=='expired': st.write('انتهت مدة الاحتفاظ بالمسودة. ارجع لإنشاء حساب وأكّد نفس الموبايل لبدء الطلب مجددًا.')
+        if app['status'] == 'cancelled' and not app.get('credentials_created'):
+            st.caption('الطلب السابق ملغي. يمكنك بدء طلب جديد بنفس الرقم بعد التحقق منه.')
+            if st.button('بدء طلب جديد بنفس الرقم'):
+                reset()
+                st.rerun()
         if st.button('تحديث حالة الطلب'): st.rerun()
         if app['status']=='pending_review': cancellation()
         return
@@ -225,9 +251,9 @@ def deposits(client):
     st.title('إيداع تجريبي')
     st.info('أموال محاكاة فقط. كل إيداع يُسجّل في حركة الحساب مع هوية المسؤول وسبب الإيداع.')
     try:
-        accounts=client.request('GET',ROOT+'/deposit/accounts')['accounts']
-        if not accounts: st.info('لا توجد حسابات مفعّلة للإيداع.'); return
         if not st.session_state.get('ob_deposit_pending'):
+            accounts=client.request('GET',ROOT+'/deposit/accounts')['accounts']
+            if not accounts: st.info('لا توجد حسابات مفعّلة للإيداع.'); return
             with st.form('ob_deposit_prepare'):
                 account=st.selectbox('حساب العميل',accounts,format_func=lambda a:a['username']+' · '+a.get('account_number', a['id'])+' · '+a['balance']+' جنيه')
                 amount=st.number_input('المبلغ بالجنيه',min_value=0.01,max_value=1000000.0,value=100.0,step=100.0)

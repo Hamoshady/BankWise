@@ -49,8 +49,8 @@ Keyed HMAC fingerprints enforce phone/identity uniqueness without storing an unk
 Preserve the review key across restarts. Pending application evidence expires seven days after its
 latest image upload (initial drafts expire seven days after creation). A periodic API maintenance
 job purges expired draft/pending evidence within about one minute while the API is running, and on
-startup. Images and original OCR are removed on approval/rejection; active encrypted profile data is
-retained. Cancellation clears application data. Rejected payloads are purged on their expiry date.
+startup. Images are removed on approval/rejection. Approved applications retain encrypted original OCR
+and final profile data for staff customer-service viewing; rejected applications discard OCR. Cancellation clears application data. Rejected payloads are purged on their expiry date.
 
 Duplicate identity checks cover identities enrolled through this new workflow. Legacy verified users
 whose national IDs were deliberately never retained cannot be matched retroactively; their approved
@@ -126,3 +126,7 @@ review key available across restarts or pending evidence cannot be decrypted.
 Reviewer credentials are in the local private reviewer-login.json file alongside
 local-api.env. Do not commit them. See evaluation/identity_review/RESULTS.md for
 current validation, including the authorized private-card OCR experiment.
+
+## Unified identity navigation
+
+The standalone identity extraction and legacy identity-review pages were removed from the Streamlit navigation. New customers upload cards and review OCR during signup; staff approve applications in the account-opening queue. Customer-service viewing remains under customer management. Financial services still check verified status. Legacy API routes and records are retained for compatibility; unverified legacy users are directed to staff rather than automatically activated. Stale links to removed pages fall back to an available page.

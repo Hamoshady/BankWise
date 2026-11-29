@@ -4,6 +4,10 @@ from bankwise.agents.contracts import GATED
 from bankwise.core.errors import ServiceUnavailable, RateLimitExceeded
 
 DESCRIPTIONS = {
+ 'financial_summary': 'Read combined cash flow and self-reported budget / حلل ميزانيتي وفلوسي بتروح فين',
+ 'forecast_balance': 'Estimate month-end balance using a supplied budget / متوقع يتبقى معايا كام آخر الشهر',
+ 'plan_savings': 'Create a savings goal and budget plan / عايز أحوش أو أدخر 50 ألف في 6 شهور',
+ 'review_savings_goal': 'Review an existing goal with confirmed total saved and elapsed months / حوشت 4000 وعدى شهر عدل الخطة',
  'get_statement':'Read account balance and transaction history / رصيدي وكشف حسابي',
  'get_last_withdrawals':'Recent outgoing withdrawals / آخر سحوبات',
  'get_last_deposits':'Recent incoming deposits / آخر إيداعات',
@@ -11,9 +15,10 @@ DESCRIPTIONS = {
  'export_statement_pdf':'Download account statement PDF',
  'search_knowledge_base':'CIB product policies and limits: Bedaya بداية daily/monthly limits الحد اليومي والشهري, maximum balance أقصى رصيد, loan terms شروط القرض, fees الرسوم; HOW-to questions; general questions or negated actions',
  'execute_transfer':'User explicitly asks to send money now, NOT a question about transfer fees or instructions',
+ 'compare_loan_offers':'Compare fictional bank loans and recommend lowest total cost or monthly installment / قارن القروض وأفضل قرض لعربية أو مشروع',
  'check_eligibility':'Check whether a demo loan application can be submitted',
  'calc_installments':'Calculate a repayment estimate',
- 'create_loan_request':'User explicitly asks to apply for a loan now',
+ 'create_loan_request':'Prepare an OTP-gated draft ONLY after the user selects an existing comparison offer; otherwise use compare_loan_offers',
  'check_kyc_status':'Read identity verification status',
  'open_account':'User explicitly requests a new account now',
  'check_closing_conditions':'Check whether their existing demo account can be closed',
@@ -51,7 +56,8 @@ def plan_with_llm(runtime, message):
                   ('مش عايز أفتح حساب، عايز أعرف الرسوم',['search_knowledge_base']),
                   ('افتحلي حساب جديد',['open_account']),
                   ('ابعت 100 جنيه لصاحبي',['execute_transfer']),
-                  ('عايز أقدم طلب قرض',['create_loan_request']),
+                  ('عايز أقدم طلب قرض',['compare_loan_offers']),
+                  ('مرتبي 20 ألف وعايز قرض عربية إيه أفضل اختيار؟',['compare_loan_offers']),
                   ('آخر فلوس دخلتلي كانت كام؟',['get_last_deposits']),
                   ('اقفل حسابي',['close_account']),
                   ('ما الحد اليومي لحساب بداية؟',['search_knowledge_base']),

@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy import or_, select
 
 from bankwise.core.errors import Conflict, NotFound, PermissionDenied
-from bankwise.database.models import DemoAccount, DemoCustomer, DemoLoan, DemoTransaction, DemoDeposit
+from bankwise.database.models import DemoAccount, DemoCustomer, DemoLoan, DemoTransaction, DemoDeposit, AssistantConversation
 
 
 def money(minor):
@@ -77,8 +77,38 @@ class DemoBanking:
                 DemoAccount.owner_id == self.owner, DemoAccount.status == 'open')).all()
             if len(rows) >= 5:
                 raise Conflict()
-        elif tool != 'create_loan_request':
+        elif tool == 'create_loan_request':
+            self.loan_quote(args)
+        else:
             raise PermissionDenied()
+
+    def loan_quote(self, args):
+        """Resolve an owner-scoped, versioned quote; clients never supply authoritative terms."""
+        from bankwise.agents.loans import VERSION, compare_offers, policies
+        try:
+            quote_id = UUID(str(args['quote_id']))
+        except (KeyError, ValueError, TypeError):
+            raise Conflict('Compare loan offers before applying') from None
+        conversation = self.session.scalar(select(AssistantConversation).where(
+            AssistantConversation.id == quote_id, AssistantConversation.owner_id == self.owner))
+        if conversation is None:
+            raise NotFound()
+        quote = conversation.state.get('loan_advice')
+        if (not quote or quote['quote_version'] != str(args.get('quote_version'))
+                or quote['policy_version'] != VERSION
+                or datetime.fromisoformat(quote['expires_at']) <= datetime.now(timezone.utc)):
+            raise Conflict('Loan comparison expired or changed; compare again')
+        selected = next((o for o in quote['offers'] if o['policy_id'] == args.get('offer_id')), None)
+        if not selected or not selected['eligible']:
+            raise Conflict('Select an eligible offer from your comparison')
+        current = next((p for p in policies() if p['policy_id'] == selected['policy_id']), None)
+        if current is None or any(current[key] != selected[key] for key in current):
+            raise Conflict('Loan policy changed; compare again')
+        recomputed = compare_offers(quote['profile'], [current], selected['amount'], selected['months'])[0]
+        if not recomputed['eligible']:
+            raise Conflict('Offer no longer matches the supplied profile')
+        return {'offer': selected, 'profile': quote['profile'], 'customer_ref': str(self.owner),
+                'policy_version': VERSION, 'demo': True}
 
     def execute(self, tool, args, operation_id):
         # Always recheck at execution; balances/KYC/limits can change after the quote.
@@ -97,7 +127,9 @@ class DemoBanking:
             record = self.account(args['account_id'])
             record.status = 'closed'
         else:
-            record = DemoLoan(operation_id=operation_id, owner_id=self.owner, details=args, status='pending_review')
+            quote = self.loan_quote(args)
+            record = DemoLoan(operation_id=operation_id, owner_id=self.owner,
+                              details={**args, **quote, 'status': 'DRAFT_ONLY'}, status='pending_review')
         self.session.add(record)
         self.session.flush()
         return {**({'account_number': record.account_number} if isinstance(record, DemoAccount) else {}),
@@ -109,7 +141,7 @@ class DemoBanking:
             return {'verified': self.verified(), 'demo': True}
         self.require_kyc()
         if tool == 'check_eligibility':
-            return {'can_apply': True, 'approval': 'requires_manual_review', 'demo': True}
+            raise Conflict('Use the loan advisor with a financial profile for preliminary eligibility')
         if tool == 'check_closing_conditions':
             account = self.account(args['account_id'])
             loan = self.session.scalar(select(DemoLoan.id).where(

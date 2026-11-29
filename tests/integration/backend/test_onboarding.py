@@ -162,3 +162,23 @@ def test_validation_legacy_preservation_and_no_secrets_in_responses(setup):
     assert api.client.post(ROOT+'/cancel',headers=h).status_code==200
     with api.db.session() as s:
         assert s.get(OnboardingApplication,UUID(app['id'])).encrypted_data is None
+
+def test_cancelled_unlinked_draft_restarts_only_after_new_otp(setup):
+    from sqlalchemy import update
+    api=setup
+    app,h=begin(api)
+    assert api.client.post(ROOT+'/cancel',headers=h).status_code==200
+    with api.db.session() as s,s.begin():
+        s.execute(update(SignupChallenge).values(created_at=__import__('datetime').datetime.now(__import__('datetime').timezone.utc)-timedelta(minutes=2)))
+    start=api.client.post(ROOT+'/phone',json={'phone':'+201055555001'})
+    assert start.status_code==201,start.text
+    cid=start.json()['challenge_id']
+    with api.db.session() as s:
+        assert s.get(OnboardingApplication,UUID(app['id'])).status=='cancelled'
+    otp=api.client.get(ROOT+'/dev/otp/'+cid).json()['otp']
+    verified=api.client.post(ROOT+'/phone/verify',json={'challenge_id':cid,'otp':otp})
+    assert verified.status_code==200,verified.text
+    assert verified.json()['status']=='draft'
+    assert not verified.json()['credentials_created']
+    assert verified.json()['fields']=={}
+    assert api.client.get(ROOT+'/application',headers=h).status_code==401

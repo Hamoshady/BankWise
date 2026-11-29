@@ -127,6 +127,8 @@ def create_app(*, directory=None, environ=None, root=None, processor_factory=Non
     app.include_router(identity_review.router)
     from bankwise.api.routers import onboarding
     app.include_router(onboarding.router)
+    from bankwise.api.routers import customers
+    app.include_router(customers.router)
     app.include_router(rag.router)
     app.include_router(assistant.router)
     return app

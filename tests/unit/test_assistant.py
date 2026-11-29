@@ -138,28 +138,20 @@ def test_expiry_cancellation_and_lockout(bank):
     assert bank[4].balance == 0
 
 
-def test_followup_persists_and_loan_remains_pending_review(bank):
+def test_loan_request_starts_with_comparison(bank):
     result = workflow(bank).chat(ChatInput(message='قدم على قرض', tool='create_loan_request'))
-    bank[0].commit()
-    assert result['missing'] == ['amount', 'months']
-    service = workflow(bank)  # New request/service recovers server-held state.
-    result = service.chat(ChatInput(message='التفاصيل', conversation_id=result['conversation_id'],
-                                   arguments={'amount': '5000', 'months': 12}))
-    bank[0].commit()
-    assert result['status'] == 'awaiting_confirmation'
-    result = service.confirm(UUID(result['operation']['id']), ConfirmationInput(approved=True, otp=service.delivery[2]))
-    bank[0].commit()
-    assert result['result']['status'] == 'pending_review'
-    assert bank[3].balance == 1000000
+    assert result['status'] == 'needs_input'
+    assert {'amount', 'months', 'monthly_income', 'loan_type'} <= set(result['missing'])
+    assert result['operation'] is None
 
 
 def test_natural_numeric_followup_and_invalid_duration(bank):
     service = workflow(bank)
-    result = service.chat(ChatInput(message='قدم على قرض', tool='create_loan_request'))
+    result = service.chat(ChatInput(message='احسب القسط', tool='calc_installments', arguments={'annual_rate': '12'}))
     bank[0].commit()
     result = service.chat(ChatInput(message='5000 جنيه لمدة 12 شهر', conversation_id=result['conversation_id']))
-    assert result['operation']['arguments'] == {'amount': '5000', 'months': 12}
-    result = service.chat(ChatInput(message='قرض', tool='create_loan_request', arguments={'amount': '10'}))
+    assert result['results'][0]['data']['monthly_payment']
+    result = service.chat(ChatInput(message='قسط', tool='calc_installments', arguments={'amount': '10', 'annual_rate': '12'}))
     bank[0].commit()
     with pytest.raises(InvalidInputError):
         service.chat(ChatInput(message='1.5', conversation_id=result['conversation_id']))

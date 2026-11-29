@@ -15,7 +15,10 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 from sqlalchemy import select
 
+from bankwise.agents.loans import advise, identify_type, PROFILE_FIELDS
 from bankwise.agents.banking import DemoBanking, installments
+from bankwise.agents import finance
+from bankwise.agents.finance_service import context_values, run as run_finance
 from bankwise.agents.contracts import AGENTS, ALLOWED, GATED, REQUIRED, Arguments
 from bankwise.core.errors import Conflict, InvalidInputError, NotFound, PermissionDenied, ServiceUnavailable
 from bankwise.database.models import AssistantAudit, AssistantConversation, AssistantOperation
@@ -38,6 +41,9 @@ class State(TypedDict, total=False):
 
 def route(message):
     """Conservative bilingual router; text routes read tools and proposes actions only."""
+    financial = finance.route_finance(message)
+    if financial:
+        return financial
     tokens = set(terms(message))
     normalized = normalize(message)
     tools = []
@@ -63,16 +69,18 @@ def route(message):
         if tokens & {'اغلاق'}:
             tools.append('close_account')
         if tokens & {'قرض'} and any(word in normalized.split() for word in ('قدم', 'تقديم', 'apply', 'اطلب')):
-            tools.append('create_loan_request')
+            tools.append('compare_loan_offers')
     if tokens & {'قسط', 'اقساط', 'installment', 'installments'} and not question:
         tools.append('calc_installments')
     if tokens & {'اهليه', 'eligibility'}:
         tools.append('check_eligibility')
     if tokens & {'kyc', 'هويه'} and not question:
         tools.append('check_kyc_status')
-    if tokens & {'قرض'} and not any(t in tools for t in ('create_loan_request', 'calc_installments', 'check_eligibility')):
+    if tokens & {'قرض'} and tokens & {'قارن', 'افضل', 'انسب', 'compare', 'best'}:
+        tools.append('compare_loan_offers')
+    if tokens & {'قرض'} and not any(t in tools for t in ('create_loan_request', 'compare_loan_offers', 'calc_installments', 'check_eligibility')):
         tools.append('search_knowledge_base')
-    if not tools or question:
+    if not tools or (question and 'compare_loan_offers' not in tools):
         tools.append('search_knowledge_base')
     unique = list(dict.fromkeys(tools))
     return [tool for tool in unique if tool not in GATED] + [tool for tool in unique if tool in GATED]
@@ -86,9 +94,11 @@ def followup_arguments(message, missing):
         key = missing[0]
         if key in {'account_id', 'beneficiary_id'} and re.fullmatch(r'[0-9]{12}', value):
             return {key: value}
-        if key in {'amount', 'months', 'annual_rate'}:
+        if key in {'amount', 'months', 'annual_rate'} | PROFILE_FIELDS:
             return {key: int(value) if key == 'months' and value.isdigit() else value}
     values = {}
+    if 'loan_type' in missing and identify_type(message):
+        values['loan_type'] = identify_type(message)
     for key, pattern in {'amount': number + r'\s*(?:جنيه|egp)',
                          'months': r'([0-9]+)\s*(?:شهر|شهور|months?)',
                          'annual_rate': number + r'\s*%'}.items():
@@ -141,9 +151,13 @@ class AssistantWorkflow:
         args = body.arguments.model_dump(mode='json', exclude_none=True)
         if old.get('status') == 'needs_input' and (tool is None or tool == old.get('tool')):
             tool = old['tool']
-            inferred = followup_arguments(body.message, old.get('missing', []))
+            inferred = (finance.extract_arguments(body.message, old.get('missing', [])) if tool in finance.TOOLS
+                        else followup_arguments(body.message, old.get('missing', [])))
+            previous_arguments = dict(old.get('arguments', {}))
+            if tool in finance.TOOLS and old.get('finance_snapshot_month') != finance.today().strftime('%Y-%m'):
+                previous_arguments.pop('income_received', None)
             try:
-                args = Arguments.model_validate({**old.get('arguments', {}), **inferred, **args}).model_dump(mode='json', exclude_none=True)
+                args = Arguments.model_validate({**previous_arguments, **inferred, **args}).model_dump(mode='json', exclude_none=True)
             except ValidationError:
                 raise InvalidInputError() from None
 
@@ -155,21 +169,40 @@ class AssistantWorkflow:
         def supervisor(state):
             from bankwise.agents.planner import validate_plan
             if state.get('tool'):
-                queue = [state['tool']]
+                continuing_finance = (state['tool'] in finance.TOOLS and old.get('status') == 'needs_input'
+                                      and state['tool'] == old.get('tool'))
+                queue = (old.get('finance_pending') or [state['tool']]) if continuing_finance else [state['tool']]
                 planner_mode = 'explicit_tool'
+            elif finance.route_finance(body.message):
+                queue = finance.route_finance(body.message)
+                planner_mode = 'financial_rules'
             else:
                 if self.planner is None:
                     raise ServiceUnavailable('language supervisor unavailable')
                 queue = validate_plan(self.planner(body.message))
                 planner_mode = 'local_llm'
-            if len(queue) == 1:
+            financial_queue = set(queue) <= finance.TOOLS
+            if financial_queue:
+                inferred = finance.extract_arguments(body.message, old.get('missing', []))
+                allowed = set().union(*(ALLOWED[t] for t in queue))
+                inferred = {k: v for k, v in inferred.items() if k in allowed}
+                values = context_values(queue[0], old.get('finance', {}), {**inferred, **state['arguments']})
+                if 'review_savings_goal' in queue and old.get('finance', {}).get('goal'):
+                    values.update(old['finance']['goal'])
+                try:
+                    values = Arguments.model_validate(values).model_dump(mode='json', exclude_none=True)
+                except ValidationError:
+                    raise InvalidInputError() from None
+            elif len(queue) == 1:
                 inferred = followup_arguments(body.message, REQUIRED.get(queue[0], set()))
                 values = Arguments.model_validate({**inferred, **state['arguments']}).model_dump(mode='json', exclude_none=True)
             else:
                 values = state['arguments']
+            if queue == ['create_loan_request'] and not values:
+                queue = ['compare_loan_offers']
             if sum(t in GATED for t in queue) > 1:
                 raise InvalidInputError('one sensitive operation per turn')
-            if state['arguments'] and len(queue) != 1:
+            if state['arguments'] and len(queue) != 1 and not financial_queue:
                 raise InvalidInputError('select a single tool when providing arguments')
             return {'queue': queue, 'results': [], 'status': 'completed', 'missing': [], 'operation': None, 'trace': [*state['trace'], 'supervisor'], 'arguments': values, 'planner': planner_mode}
 
@@ -183,6 +216,13 @@ class AssistantWorkflow:
             if body.dataset == 'berka' and selected not in AGENTS['info'] | {'search_knowledge_base'}:
                 raise InvalidInputError('historical research data is read-only; use the demo workspace for actions')
             values = state['arguments']
+            if selected in finance.TOOLS and set(state['queue']) <= finance.TOOLS:
+                allowed = set().union(*(ALLOWED[t] for t in state['queue']))
+                # A completed earlier financial tool may have used these fields.
+                allowed |= set().union(*(ALLOWED[r['tool']] for r in state['results'] if r['tool'] in finance.TOOLS))
+                if set(values) - allowed:
+                    raise InvalidInputError()
+                values = {k: v for k, v in values.items() if k in ALLOWED[selected]}
             if body.dataset == 'demo' and 'historical_account_id' in values:
                 raise InvalidInputError('historical identifiers cannot be used in demo operations')
             if body.dataset == 'berka' and 'account_id' in values:
@@ -192,8 +232,26 @@ class AssistantWorkflow:
             Arguments.model_validate(values)
             missing = sorted(REQUIRED.get(selected, set()) - values.keys())
             if missing:
-                return {'tool': selected, 'status': 'needs_input', 'missing': missing}
-            if selected == 'search_knowledge_base':
+                if selected in {'compare_loan_offers', 'check_eligibility'}:
+                    conversation.state = {key: value for key, value in conversation.state.items() if key != 'loan_advice'}
+                update = {'tool': selected, 'status': 'needs_input', 'missing': missing}
+                if selected in finance.TOOLS:
+                    allowed = set().union(*(ALLOWED[t] for t in state['queue']))
+                    update['arguments'] = {k: v for k, v in state['arguments'].items() if k in allowed}
+                return update
+            if selected in finance.TOOLS:
+                if not self.demo:
+                    raise ServiceUnavailable('banking demo is disabled')
+                try:
+                    result, financial_context = run_finance(selected, values, conversation.state.get('finance', {}), self.bank)
+                except ValueError as error:
+                    result = {'answer': str(error), 'validation_error': True}
+                    return {'tool': selected, 'status': 'needs_input',
+                            'missing': ['elapsed_months' if values.get('elapsed_months', 0) > values.get('months', 360) else 'monthly_expenses'],
+                            'results': [*state['results'], {'tool': selected, 'data': result}]}
+                else:
+                    conversation.state = {**conversation.state, 'finance': financial_context}
+            elif selected == 'search_knowledge_base':
                 result = self.knowledge(body.message, body.top_k)
             elif body.dataset == 'berka':
                 if self.historical is None:
@@ -201,6 +259,12 @@ class AssistantWorkflow:
                 result = self.historical.read(selected, values)
                 if selected == 'export_statement_pdf':
                     result = {'download_url': '/api/v1/assistant/history/statement.pdf?account_id=' + str(result['selected_account_id']), 'historical': True}
+            elif selected in {'compare_loan_offers', 'check_eligibility'}:
+                if not self.demo:
+                    raise ServiceUnavailable('banking demo is disabled')
+                self.bank.require_kyc()
+                result = advise(values, self.owner, conversation.id)
+                conversation.state = {**conversation.state, 'loan_advice': result}
             elif selected == 'calc_installments':
                 result = installments(values)
             else:
@@ -229,7 +293,8 @@ class AssistantWorkflow:
             self.record(conversation, 'confirmation_requested')
             return {'trace': [*state['trace'], 'confirmation_gate'], 'status': 'awaiting_confirmation', 'operation': {
                 'id': str(operation.id), 'tool': operation.tool, 'arguments': operation.arguments,
-                'expires_at': operation.expires_at.isoformat(), 'demo': True}}
+                'expires_at': operation.expires_at.isoformat(), 'demo': True,
+                **({'loan_offer': self.bank.loan_quote(operation.arguments)['offer']} if operation.tool == 'create_loan_request' else {})}}
 
         def audited_specialist(agent):
             def run(state):
@@ -273,9 +338,20 @@ class AssistantWorkflow:
         result = compiled.invoke({'tool': tool, 'arguments': args},
             {'recursion_limit': 24, 'configurable': {'thread_id': run_id}}, **({'durability': 'sync'} if saver else {}))
         # Persist only continuation fields. Neither user text nor RAG excerpts become instructions.
+        advice = conversation.state.get('loan_advice')
+        financial_context = conversation.state.get('finance')
         conversation.state = {key: result[key] for key in
                               ('tool', 'arguments', 'status', 'missing', 'operation', 'trace', 'planner')}
-        conversation.state = {**conversation.state, 'dataset': body.dataset, 'run_id': run_id}
+        conversation.state = {**conversation.state, 'dataset': body.dataset, 'run_id': run_id,
+                                  'last_financial': bool(result['results']) and all(r['tool'] in finance.TOOLS for r in result['results'])}
+        if 'income_received' in result['arguments']:
+            conversation.state = {**conversation.state, 'finance_snapshot_month': finance.today().strftime('%Y-%m')}
+        if financial_context:
+            conversation.state = {**conversation.state, 'finance': financial_context}
+        if result['status'] == 'needs_input' and set(result['queue']) <= finance.TOOLS:
+            conversation.state = {**conversation.state, 'finance_pending': result['queue']}
+        if advice:
+            conversation.state = {**conversation.state, 'loan_advice': advice}
         self.record(conversation, 'checkpoint')
         return self.response(conversation, result['results'])
 
@@ -283,10 +359,14 @@ class AssistantWorkflow:
     def response(conversation, results=None):
         state = conversation.state
         status = state['status']
-        answer = {'completed': 'تم تنفيذ الطلب.', 'needs_input': 'محتاج البيانات دي عشان أكمل: ' + ', '.join(state.get('missing', [])),
+        answer = {'completed': 'تم تنفيذ الطلب.', 'needs_input': 'محتاج البيانات دي عشان أكمل: ' + '، '.join(finance.LABELS.get(key, key) for key in state.get('missing', [])),
                   'awaiting_confirmation': 'راجع تفاصيل العملية التجريبية، وبعدها أكّد باستخدام OTP.',
                   'cancelled': 'تم إلغاء العملية.', 'expired': 'انتهت صلاحية التأكيد. ابدأ طلب جديد.',
                   'locked': 'تم إيقاف التأكيد بعد ٥ محاولات غير صحيحة.'}.get(status, 'راجع حالة الطلب.')
+        if results is None and state.get('finance', {}).get('last_result') and state.get('last_financial') and state.get('status') == 'completed':
+            results = [state['finance']['last_result']]
+        if results is None and state.get('loan_advice'):
+            results = [{'tool': 'compare_loan_offers', 'data': state['loan_advice']}]
         results = results or []
         answers = [r['data']['answer'] for r in results if 'answer' in r['data']]
         if answers:

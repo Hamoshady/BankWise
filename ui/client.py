@@ -4,10 +4,11 @@ import httpx
 
 
 class APIError(Exception):
-    def __init__(self, status, message, *, code=None, reason=None):
+    def __init__(self, status, message, *, code=None, reason=None, retry_after_seconds=None):
         self.status = status
         self.code = code
         self.reason = reason
+        self.retry_after_seconds = retry_after_seconds
         super().__init__(message)
 
 
@@ -54,7 +55,11 @@ class Client:
             reason = error.get('reason') if isinstance(error, dict) else None
             code = error.get('code') if isinstance(error, dict) else None
             message = OTP_MESSAGES.get(reason) or MESSAGES.get(response.status_code, 'تعذر إتمام الطلب.')
-            raise APIError(response.status_code, message, code=code, reason=reason)
+            if response.status_code == 429:
+                retry = response.headers.get('Retry-After', '')
+                message = ('طلبات متتابعة كثيرة؛ حاول بعد ' + retry + ' ثانية.') if retry.isdigit() else 'طلبات متتابعة كثيرة؛ حاول بعد قليل.'
+            raise APIError(response.status_code, message, code=code, reason=reason,
+                           retry_after_seconds=int(response.headers['Retry-After']) if response.headers.get('Retry-After', '').isdigit() else None)
         if binary:
             return response.content
         return response.json() if response.content else None
