@@ -1,0 +1,5 @@
+﻿# FA-03 Streamlit integration
+
+The new customer page uses the session-local client to call GET /api/v1/assistant/spending/insights. The adapter checks scope, period, version, currency, time zone and nested response types. Money stays Decimal and is never recalculated by the UI. The dashboard presents spending, purpose, recurrence, anomalies, budgets, recommendations and expandable evidence. The retained results are cleared on account or authorization changes, failure, logout and expiry.
+
+Five focused dashboard cases and 53 existing UI cases passed. The earlier concurrent run had 57 passes and one legacy AppTest timeout. The same suite passed after resuming without the concurrent load. Chromium verified Arabic RTL and English LTR at 1440 × 1050 and 390 × 844. The fixture observed one GET across the initial submission and both locale and viewport changes. Screenshots and logs are in %TEMP%/BankWise-FA03-browser-2bef543aef7241b597b5dbef8673cbd1. The first browser launch hit a transient access error reading Chrome's port file. Retrying the read resolved it. The browser fixture used synthetic records and the processes were closed.

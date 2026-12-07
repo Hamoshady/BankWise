@@ -1,0 +1,7 @@
+﻿# FA-04 security acceptance
+
+The advisory branch has no callable banking operations or retrieval and does not compile the writable legacy graph. The unit suite uses forbidden planner, retrieval and checkpointer callbacks to detect accidental invocation. It verified foreign-owner denial, mixed banking-action abstention, lack of mutation, minimal clarification metadata and absence of persisted results. A session context change clears Streamlit history containing advisor results.
+
+A new, separately guarded PostgreSQL case verified HTTP 401 and foreign conversation 404, exact equality with the insights endpoint, and identical before/after ledger and graph fingerprints on an existing conversation. The case passed with no failures or skips. Private command and evidence are in %TEMP%/BankWise-FA04-live-55f6c14a705b41a8a5907bcb1d41c7cc. Its disposable container was removed and the assigned port was released. Checkpoint retention and migrations were preserved.
+
+PostgreSQL 16.15 reached revision 0012_transaction_references. The disposable container ID 724f7415a322c43e68d2762d418741825438ec49f8912ef65677535112eacfd6 was removed and port 55715 was released. The before and after inventories matched 32 containers and 19 volumes. The ledger fingerprint was f08780ef08bc7bab56ba3990436f4dd0eb069e2e89fcfe1864c1dd5a2ff67aee on both reads. The graph fingerprint was 6a84bb1819dd98b4fbd4d07e227e6aed168e3a16cdec1371f5f67e88dad96717 on both reads.

@@ -6,7 +6,7 @@ No LangGraph time-travel endpoint is exposed, and no raw prompts or OTPs are sav
 from datetime import datetime, timedelta, timezone
 import secrets
 import re
-from typing import TypedDict
+from typing import TypedDict, get_args
 from uuid import UUID, uuid4
 
 from argon2 import PasswordHasher
@@ -16,12 +16,14 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from bankwise.agents.banking import DemoBanking, installments
-from bankwise.agents.contracts import AGENTS, ALLOWED, GATED, REQUIRED, Arguments
+from bankwise.agents.contracts import AGENTS, ALLOWED, GATED, REQUIRED, AdvisorTool, Arguments
+from bankwise.agents.financial_advisor import detect_tool, run_advisor
 from bankwise.core.errors import Conflict, InvalidInputError, NotFound, PermissionDenied, ServiceUnavailable
 from bankwise.database.models import AssistantAudit, AssistantConversation, AssistantOperation
 from bankwise.rag.arabic import normalize, terms
 
 _hasher = PasswordHasher()
+_ADVISOR_TOOLS = get_args(AdvisorTool)
 
 
 class State(TypedDict, total=False):
@@ -126,7 +128,40 @@ class AssistantWorkflow:
         self.session.add(AssistantAudit(conversation_id=conversation.id, event=event))
 
     def chat(self, body):
-        conversation = self.conversation(body.conversation_id)
+        conversation = self.conversation(body.conversation_id) if body.conversation_id else None
+        context = (conversation.state or {}).get('advisor_context') if conversation else None
+        had_context = context is not None
+        advisor_tool = body.tool if body.tool in _ADVISOR_TOOLS else None
+        if body.dataset == 'demo' and body.tool is None:
+            advisor_tool = detect_tool(body.message) or (context or {}).get('tool')
+        if body.tool or context and context.get('tool') != advisor_tool:
+            context = None
+        if advisor_tool:
+            if body.dataset != 'demo' or not self.demo:
+                raise ServiceUnavailable('financial advisor is available for demo accounts only')
+            if not self.bank.verified():
+                raise PermissionDenied()
+            if conversation and conversation.state.get('dataset', 'demo') != body.dataset:
+                raise InvalidInputError('start a new conversation when changing datasets')
+            if conversation and conversation.state.get('status') == 'awaiting_confirmation':
+                raise Conflict()
+            outcome, clarification = run_advisor(self.session, self.owner, body, advisor_tool, context)
+            if clarification:
+                if clarification.get('account_id'):
+                    clarification['account_id'] = str(self.bank.account(clarification['account_id']).id)
+                conversation = conversation or self.conversation()
+                state = conversation.state or {'dataset': 'demo', 'status': 'completed',
+                                               'trace': [], 'planner': 'financial_advisor'}
+                conversation.state = {**state, 'advisor_context': clarification}
+            elif conversation and had_context:
+                conversation.state = {key: value for key, value in conversation.state.items() if key != 'advisor_context'}
+            return {'status': 'completed', 'answer': outcome['answer'], 'planner': 'financial_advisor',
+                    'conversation_id': str(conversation.id) if conversation else None,
+                    'results': [], 'missing': [], 'operation': None, 'dataset': 'demo',
+                    'advisor': {**outcome, 'tool': advisor_tool}}
+        if body.advisor.model_dump(exclude_none=True):
+            raise InvalidInputError()
+        conversation = conversation or self.conversation()
         old = conversation.state
         if old and old.get('dataset', 'demo') != body.dataset:
             raise InvalidInputError('start a new conversation when changing datasets')

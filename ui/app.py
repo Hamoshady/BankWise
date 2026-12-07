@@ -12,6 +12,8 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent))
 from client import APIError, Client
+import cash_movements
+from financial_insights_view import PAGE as INSIGHTS_PAGE
 
 st.set_page_config(page_title='BankWise | مساحة العميل', page_icon='◈', layout='wide', initial_sidebar_state='expanded')
 st.markdown('<style>' + Path(__file__).with_name('style.css').read_text() + '</style>', unsafe_allow_html=True)
@@ -195,6 +197,7 @@ def snapshot():
         result = attempt(lambda: api().chat('عرض كشف الحساب', tool='get_statement'))
         if result:
             S.statement = result['results'][0]['data']
+            S.fa02_statement_binding = cash_movements.session_binding(S)
     return S.get('statement', {'accounts': [], 'transactions': []})
 
 
@@ -222,6 +225,11 @@ def transactions(data):
 
 
 def results_view(response):
+    if advisor := response.get('advisor'):
+        from financial_insights_view import render_chat_insights
+
+        render_chat_insights(st, advisor)
+        return
     if response.get('trace'):
         labels = {'security':'التحقق', 'supervisor':'المشرف', 'info':'المعلومات', 'loan':'القروض والمعرفة', 'transfer':'التحويل', 'account':'الحسابات', 'confirmation_gate':'بوابة التأكيد', 'final_response':'الإجابة', 'audit_log':'السجل', 'checkpointed_state':'حفظ الحالة'}
         with st.expander('كيف عالج المساعد طلبك؟'):
@@ -685,10 +693,13 @@ def knowledge_page():
 def historical_result(data):
     st.caption(data['notice'])
     a, b, c = st.columns(3)
-    a.metric('آخر رصيد تاريخي · CZK', money(data['latest_balance'] or 0))
+    latest_balance = data['latest_balance']
+    a.metric('آخر رصيد في كامل السجل · CZK', money(latest_balance) if latest_balance is not None else 'غير متاح')
     b.metric('إجمالي الوارد في الفترة · CZK', money(data['incoming_total']))
     c.metric('إجمالي الصادر في الفترة · CZK', money(data['outgoing_total']))
-    st.caption('الرصيد بتاريخ ' + str(data['as_of']) + ' · إجماليات الفترة تشمل كل المعاملات المطابقة، وليس الصفحة الحالية فقط. الصادر يشمل التحويلات وليس كله إنفاقًا استهلاكيًا.')
+    if latest_balance is not None and data['as_of']:
+        st.caption('تاريخ آخر رصيد في كامل السجل: ' + data['as_of'])
+    st.caption('إجماليات الفترة تشمل كل المعاملات المطابقة، وليس الصفحة الحالية فقط. الصادر يشمل التحويلات وليس كله إنفاقًا استهلاكيًا.')
     if data['monthly']:
         import pandas as pd
         frame = pd.DataFrame([{'الشهر':m['month'], 'وارد':float(m['credit']), 'صادر':float(m['debit'])} for m in data['monthly']]).set_index('الشهر')
@@ -802,6 +813,13 @@ def audit_page():
 
 if S.get('token') and time.time() >= S.get('expires', 0):
     clear_session('انتهت الجلسة. سجّل الدخول مرة تانية.')
+if S.get('token') or 'fa02_binding' in S:
+    previous_binding = S.get('fa02_binding')
+    if previous_binding is not None and previous_binding != cash_movements.session_binding(S):
+        if any(item.get('response', {}).get('advisor') for item in S.get('history', [])):
+            for key in ('history', 'conversation', 'missing'):
+                S.pop(key, None)
+    cash_movements.sync_session(S)
 if S.get('flash'):
     st.info(S.pop('flash'))
 if not S.get('token'):
@@ -822,13 +840,15 @@ else:
     with st.sidebar:
         brand()
         st.caption('خدماتك')
-        pages = PAGES if 'customer' in S.roles else [PAGES[5], PAGES[6]]
+        pages = [PAGES[0], cash_movements.PAGE, INSIGHTS_PAGE, *PAGES[1:]] if 'customer' in S.roles else [PAGES[5], PAGES[6]]
         if 'identity_reviewer' in S.roles or 'admin' in S.roles:
             pages = ['طلبات فتح الحساب', 'مراجعة طلبات الهوية'] + pages
         if 'demo_treasurer' in S.roles or 'admin' in S.roles:
             pages = ['إيداع تجريبي'] + pages
         if S.get('navigate_to'):
             S.page = S.pop('navigate_to')
+        if S.get('page') in (cash_movements.PAGE, INSIGHTS_PAGE) and S.page not in pages:
+            S.page = pages[0]
         st.radio('التنقل', pages, key='page', label_visibility='collapsed')
         st.divider()
         st.markdown('<span class="pill demo-pill">محاكاة مصرفية · لا أموال حقيقية</span>', unsafe_allow_html=True)
@@ -879,6 +899,8 @@ else:
             S.pop('receipt', None)
             st.rerun()
     handlers = dict(zip(PAGES, [dashboard, chat_page, transfer_page, loans_page, accounts_page, identity_page, knowledge_page, historical_page, audit_page]))
+    handlers[cash_movements.PAGE] = lambda: cash_movements.render(api(), clear_session)
+    handlers[INSIGHTS_PAGE] = lambda: cash_movements.render(api(), clear_session, insights=True)
     handlers['مراجعة طلبات الهوية'] = reviewer_page
     handlers['طلبات فتح الحساب'] = lambda: onboarding.staff_reviews(api())
     handlers['إيداع تجريبي'] = lambda: onboarding.deposits(api())

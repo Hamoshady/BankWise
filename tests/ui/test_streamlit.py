@@ -184,7 +184,11 @@ def test_transport_sanitizes_server_errors(monkeypatch):
     assert 'synthetic-secret' not in str(error.value)
 
 
-def test_historical_workspace_and_date_validation(app, monkeypatch):
+@pytest.mark.parametrize(('balance', 'as_of', 'display'), [
+    ('1000.00', '1998-12-31', '1,000.00'),
+    (None, None, 'غير متاح'),
+])
+def test_historical_workspace_and_date_validation(app, monkeypatch, balance, as_of, display):
     at, calls = app
     original = Client.request
     def request(self, method, path, **kwargs):
@@ -192,8 +196,8 @@ def test_historical_workspace_and_date_validation(app, monkeypatch):
             calls.append((method,path,kwargs))
             return {'notice':'Historical research only', 'accounts':[{'id':'1','client_id':1}],
                     'dataset_counts':{'trans':1056320,'client':5369,'account':4500,'loan':682},
-                    'latest_balance':'1000.00','incoming_total':'200.00','outgoing_total':'50.00',
-                    'as_of':'1998-12-31','monthly':[{'month':'1998-12','credit':'200','debit':'50'}],
+                    'latest_balance':balance,'incoming_total':'200.00','outgoing_total':'50.00',
+                    'as_of':as_of,'monthly':[{'month':'1998-12','credit':'200','debit':'50'}],
                     'transactions':[],'total_transactions':0,'offset':0,'loans':[],
                     'selected_account_id':1,'source_url':'https://relational.fel.cvut.cz/dataset/Financial'}
         return original(self,method,path,**kwargs)
@@ -202,6 +206,9 @@ def test_historical_workspace_and_date_validation(app, monkeypatch):
     at.radio[0].set_value('البيانات البنكية الحقيقية').run()
     assert not at.exception
     assert any(m.value=='1,056,320' for m in at.metric)
+    assert next(m.value for m in at.metric if m.label == 'آخر رصيد في كامل السجل · CZK') == display
+    if as_of is not None:
+        assert any(c.value == 'تاريخ آخر رصيد في كامل السجل: ' + as_of for c in at.caption)
     next(t for t in at.text_input if t.label=='من تاريخ (اختياري)').set_value('invalid')
     button(at,'عرض الحركة').click().run()
     assert at.error and not at.exception

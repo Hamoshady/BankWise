@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from bankwise.api.config import load_ocr_settings
 from bankwise.api.errors import install_error_handlers
-from bankwise.api.routers import auth, health, identity, rag, assistant
+from bankwise.api.routers import auth, cash_flow, health, identity, rag, assistant
 from bankwise.api.schemas import ErrorResponse
 from bankwise.api.transport import TransportMiddleware
 from bankwise.core.bootstrap import build_security
@@ -129,4 +129,5 @@ def create_app(*, directory=None, environ=None, root=None, processor_factory=Non
     app.include_router(onboarding.router)
     app.include_router(rag.router)
     app.include_router(assistant.router)
+    app.include_router(cash_flow.router)
     return app
