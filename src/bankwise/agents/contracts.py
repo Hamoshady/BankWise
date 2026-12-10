@@ -32,10 +32,11 @@ REQUIRED.update({
     'forecast_balance': {'monthly_income', 'monthly_expenses', 'income_received'},
 })
 REQUIRED['compare_loan_offers'] = ADVICE_FIELDS
-REQUIRED['check_eligibility'] = ADVICE_FIELDS
+REQUIRED['check_eligibility'] = set()
 ALLOWED = {tool: REQUIRED.get(tool, set()) for names in AGENTS.values() for tool in names}
 for tool in ('compare_loan_offers', 'check_eligibility'):
     ALLOWED[tool] = ADVICE_FIELDS | {'priority'}
+ALLOWED['check_eligibility'] |= {'monthly_expenses'}
 for tool in AGENTS['info']:
     ALLOWED[tool] = {'account_id', 'historical_account_id'}
 
@@ -77,6 +78,7 @@ class Arguments(BaseModel):
 
 class ChatInput(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    language: Literal['ar','en'] = 'ar'
     dataset: Literal['demo', 'berka'] = 'demo'
     message: str = Field(min_length=1, max_length=1000)
     conversation_id: UUID | None = None

@@ -23,9 +23,9 @@ def main():
                     'status': ['ps', '-a', '--filter', 'name=^/' + NAME + '$']}
         return subprocess.call(['docker'] + commands[args.command])
     digest = hashlib.sha256()
-    for file in [ROOT / 'Dockerfile.ui', ROOT / 'requirements-ui.txt', *sorted((ROOT / 'ui').glob('*'))]:
+    for file in [ROOT / 'Dockerfile.ui', ROOT / 'requirements-ui.txt', *sorted((ROOT / 'ui').rglob('*'))]:
         if file.is_file():
-            digest.update(file.name.encode())
+            digest.update(str(file.relative_to(ROOT)).encode())
             digest.update(file.read_bytes())
     fingerprint = digest.hexdigest()[:16]
     if inspect('{{index .Config.Labels "bankwise.ui.sources"}}', IMAGE) != fingerprint:

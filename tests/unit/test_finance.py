@@ -101,8 +101,8 @@ def test_conversation_completion_persistence_and_review(bank):
     service.planner = lambda _: pytest.fail('Explicit finance requests should work without the model')
     first = service.chat(ChatInput(message='عايز أحوش ٥٠ ألف في ٦ شهور'))
     bank[0].commit()
-    assert first['status'] == 'needs_input' and set(first['missing']) == {'monthly_income', 'monthly_expenses'}
-    assert 'دخلك الشهري' in first['answer']
+    assert first['status'] == 'completed' and first['missing'] == []
+    assert first['results'][0]['data']['monthly_target'] == '8333.34'
     second = workflow(bank).chat(ChatInput(message='مرتبي ٢٥ ألف ومصاريفي ١٩ ألف', conversation_id=first['conversation_id']))
     bank[0].commit()
     assert second['results'][0]['data']['projected_total'] == '36000.00'  # no implied consent to cuts
@@ -124,7 +124,8 @@ def test_combined_request_retains_unfinished_tools(bank):
     bank[0].commit()
     second = workflow(bank).chat(ChatInput(message='دخلي 25000 ومصاريفي 19000', conversation_id=first['conversation_id']))
     bank[0].commit()
-    assert second['missing'] == ['income_received'] and second['results'][0]['tool'] == 'plan_savings'
+    assert first['results'][0]['tool'] == 'plan_savings'
+    assert second['missing'] == ['income_received'] and second['results'] == []
     last = workflow(bank).chat(ChatInput(message='٢٥ ألف', conversation_id=first['conversation_id']))
     assert last['status'] == 'completed' and last['results'][0]['tool'] == 'forecast_balance'
 
@@ -208,8 +209,8 @@ def test_one_missing_field_at_a_time_and_correction(bank):
     bank[0].commit()
     first = workflow(bank).chat(ChatInput(message='عايز احوش 50000 في 6 شهور، مرتبي 25000', conversation_id=first['conversation_id']))
     bank[0].commit()
-    assert first['missing'] == ['monthly_expenses']
-    last = workflow(bank).chat(ChatInput(message='١٩ ألف', conversation_id=first['conversation_id']))
+    assert first['missing'] == [] and first['results'][0]['data']['target_only']
+    last = workflow(bank).chat(ChatInput(message='مصاريفي ١٩ ألف', conversation_id=first['conversation_id']))
     bank[0].commit()
     assert last['results'][0]['data']['baseline_savings'] == '6000.00'
     bad = workflow(bank).chat(ChatInput(message='خطة', tool='plan_savings', arguments={**PLAN, 'monthly_expenses': '100'}))

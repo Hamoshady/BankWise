@@ -50,7 +50,7 @@ def service(request, session, principal, security):
     def knowledge(message, top_k):
         return query(QueryInput(query=message, top_k=top_k), request, principal, session, security).model_dump()
     return AssistantWorkflow(session, principal.subject_id, demo=request.app.state.banking_demo,
-                             knowledge=knowledge, audit=security.record_access, historical=HistoricalBanking(session, principal.subject_id),
+                             knowledge=knowledge, review_key=request.app.state.review_key, audit=security.record_access, historical=HistoricalBanking(session, principal.subject_id),
         planner=getattr(request.app.state, 'supervisor_planner', None) or (lambda message: plan_with_llm(request.app.state.semantic, message)),
         checkpointer_factory=lambda conversation, thread: DatabaseSaver(session.get_bind(), principal.subject_id, conversation, thread))
 

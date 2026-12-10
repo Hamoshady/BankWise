@@ -118,7 +118,7 @@ def test_issue_then_authenticate_round_trip(service):
     assert principal == Principal("user-1", ROLES)
     claims = jwt.decode(token, STRONG_SECRET, algorithms=["HS256"], audience="bankwise-api",
                         options={"verify_exp": False, "verify_iat": False, "verify_nbf": False})
-    assert set(claims) == {"iss", "aud", "sub", "roles", "typ", "jti", "iat", "nbf", "exp"}
+    assert set(claims) == {"iss", "aud", "sub", "roles", "typ", "jti", "iat", "iat_precise", "nbf", "exp"}
     assert claims["exp"] - claims["iat"] == 900 and len(claims["jti"]) == 32 and claims["typ"] == "access"
     assert jwt.get_unverified_header(token)["alg"] == "HS256"
 

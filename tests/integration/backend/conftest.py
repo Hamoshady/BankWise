@@ -53,7 +53,7 @@ def migrated_database(postgres_settings, monkeypatch):
     command.upgrade(config, "head")
     db = Database(postgres_settings)
     with db.engine.begin() as connection:
-        connection.execute(text("TRUNCATE identity_requests, user_roles, users CASCADE"))
+        connection.execute(text("TRUNCATE assistant_graph_writes, assistant_graph_checkpoints, identity_requests, user_roles, users CASCADE"))
     try:
         yield db
     finally:

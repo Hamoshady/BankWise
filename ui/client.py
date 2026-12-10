@@ -58,6 +58,8 @@ class Client:
             if response.status_code == 429:
                 retry = response.headers.get('Retry-After', '')
                 message = ('طلبات متتابعة كثيرة؛ حاول بعد ' + retry + ' ثانية.') if retry.isdigit() else 'طلبات متتابعة كثيرة؛ حاول بعد قليل.'
+            from i18n import t
+            message=t(message)
             raise APIError(response.status_code, message, code=code, reason=reason,
                            retry_after_seconds=int(response.headers['Retry-After']) if response.headers.get('Retry-After', '').isdigit() else None)
         if binary:
@@ -65,7 +67,8 @@ class Client:
         return response.json() if response.content else None
 
     def chat(self, message, *, tool=None, arguments=None, conversation_id=None):
-        body = {'message': message}
+        from i18n import language
+        body = {'message': message, 'language':language()}
         if tool:
             body['tool'] = tool
         if arguments:

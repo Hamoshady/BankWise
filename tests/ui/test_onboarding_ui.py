@@ -25,6 +25,8 @@ def signup(monkeypatch):
             state['fields']={k:v for k,v in payload.items() if k in keys}
             state['kyc']={k:v for k,v in payload.items() if k not in keys}
             return dict(state)
+        if '/username-availability' in path:return {'available':True}
+        if path.endswith('/selfie/challenge'):return {'nonce':'test-nonce'}
         if path.endswith('/credentials'):
             state['credentials_created']=True;state['username']=kwargs['payload']['username'];return dict(state)
         if path.endswith('/submit'):state['status']='pending_review';return dict(state)
@@ -55,13 +57,16 @@ def test_details_credentials_summary_and_pending_view(signup):
     state['has_images']=True
     state['ocr']={'fields':{'first_name':'Synthetic','other_names':'Customer','national_id':'29901010101010','birth_date':'1999-01-01','expiry_date':'2030-01-01','job':'Engineer','address_line1':'Test address'}}
     at.run()
-    for label,value in [('البريد الإلكتروني','customer@example.invalid'),('مصدر الدخل','Salary'),('الغرض من فتح الحساب','Testing'),('دولة / دول الإقامة الضريبية','Egypt')]:
+    for label,value in [('البريد الإلكتروني','customer@example.invalid'),('مصدر الدخل','Salary'),('دولة / دول الإقامة الضريبية','Egypt')]:
         next(x for x in at.text_input if x.label==label).set_value(value)
     next(c for c in at.checkbox if c.label.startswith('أقر')).check()
     button(at,'حفظ البيانات والمتابعة').click().run()
     assert not at.exception
     assert state['fields']['national_id']=='29901010101010'
-    next(x for x in at.text_input if x.label=='اسم المستخدم').set_value('synthetic_customer')
+    assert not any(x.label=='اسم المستخدم' for x in at.text_input)
+    state['has_selfie']=True
+    at.run()
+    next(x for x in at.text_input if x.label=='اسم المستخدم').set_value('synthetic_customer').run()
     next(x for x in at.text_input if x.label=='كلمة المرور').set_value('Synthetic-password-123')
     next(x for x in at.text_input if x.label=='تأكيد كلمة المرور').set_value('Synthetic-password-123')
     button(at,'حفظ بيانات الدخول').click().run()

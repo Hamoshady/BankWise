@@ -29,6 +29,8 @@ def app(monkeypatch):
     token = 'header.' + claims + '.signature'
     def request(self, method, path, **kwargs):
         calls.append((method, path, kwargs))
+        if path.endswith('/financial-profile'):
+            return {'values':{},'cashflow':{}}
         if path.endswith('/identity/status'):
             return {'verified':not (at.session_state['kyc_pending'] if 'kyc_pending' in at.session_state else False),'review':None}
         if path.endswith('/demo/beneficiaries'):
@@ -260,6 +262,8 @@ def test_pending_customer_sees_status_then_live_activation(app, monkeypatch):
     original=Client.request
     current={'verified':False,'review':{'id':'request-1','status':'pending','reason':None}}
     def request(self,method,path,**kwargs):
+        if path.endswith('/financial-profile'):
+            return {'values':{},'cashflow':{}}
         if path.endswith('/identity/status'): return current.copy()
         return original(self,method,path,**kwargs)
     monkeypatch.setattr(Client,'request',request)
@@ -298,3 +302,14 @@ def test_real_delivery_hides_development_button(app):
     at.run()
     assert not at.exception
     assert not any(b.label == 'OTP' for b in at.button)
+
+
+def test_english_login_and_recovery_labels():
+    at=AppTest.from_file(str(Path(__file__).resolve().parents[2]/'ui'/'app.py')).run()
+    at.selectbox(key='language').select('en').run()
+    assert not at.exception
+    assert any(x.label=='Username' for x in at.text_input)
+    assert any(x.label=='Password' for x in at.text_input)
+    next(b for b in at.button if b.label=='Forgot password?').click().run()
+    assert not at.exception
+    assert any(x.label=='Registered mobile number' for x in at.text_input)

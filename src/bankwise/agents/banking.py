@@ -104,6 +104,17 @@ class DemoBanking:
         current = next((p for p in policies() if p['policy_id'] == selected['policy_id']), None)
         if current is None or any(current[key] != selected[key] for key in current):
             raise Conflict('Loan policy changed; compare again')
+        if quote.get('database_bound'):
+            if self.session.scalar(select(DemoLoan.id).where(DemoLoan.owner_id==self.owner,DemoLoan.status=='pending_review').limit(1)):
+                raise Conflict('A loan request is already under review')
+            from bankwise.agents.customer_finance import stored_values
+            from bankwise.agents.loans import PROFILE_FIELDS
+            profile=stored_values(self)
+            if any(str(profile.get(k))!=str(quote['profile'].get(k)) for k in PROFILE_FIELDS):
+                raise Conflict('Financial profile changed; compare again')
+            accounts=self.session.scalars(select(DemoAccount).where(DemoAccount.owner_id==self.owner,DemoAccount.status=='open').with_for_update()).all()
+            if Decimal(sum(a.balance for a in accounts))/100 < Decimal(selected['upfront_fee']):
+                raise Conflict('Balance no longer covers upfront fees; compare again')
         recomputed = compare_offers(quote['profile'], [current], selected['amount'], selected['months'])[0]
         if not recomputed['eligible']:
             raise Conflict('Offer no longer matches the supplied profile')

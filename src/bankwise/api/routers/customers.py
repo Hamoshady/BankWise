@@ -10,6 +10,7 @@ from bankwise.api.routers.onboarding import Input, sandbox, normalized_phone, de
 from bankwise.core.errors import Conflict, NotFound, PermissionDenied, InvalidInputError
 from bankwise.core.passwords import hash_password
 from bankwise.database.accounts import normalize_username
+from bankwise.database.financial_schema import grants
 from bankwise.database.graph_schema import checkpoints, writes
 from bankwise.database.models import (User, UserRole, DemoCustomer, DemoAccount, DemoTransaction,
     DemoDeposit, DemoLoan, AssistantConversation, AssistantOperation, AssistantAudit,
@@ -171,7 +172,9 @@ def remove(uid: UUID, body: Removal, request: Request, actor=Depends(manager), s
         session.execute(delete(checkpoints).where(checkpoints.c.owner_id == uid))
         invalidate(session, security, actor, uid)
         for model, condition in (
-            (DemoDeposit, DemoDeposit.transaction_id.in_(txs)),
+            # Also remove receipts this user recorded as staff for other customers; otherwise the
+            # demo_deposits.actor_id foreign key blocks the final users delete and rolls everything back.
+            (DemoDeposit, or_(DemoDeposit.transaction_id.in_(txs), DemoDeposit.actor_id == uid)),
             (DemoTransaction, DemoTransaction.id.in_(txs)),
             (AssistantAudit, AssistantAudit.conversation_id.in_(convs)),
             (AssistantOperation, or_(AssistantOperation.owner_id == uid, AssistantOperation.conversation_id.in_(convs))),
@@ -185,6 +188,8 @@ def remove(uid: UUID, body: Removal, request: Request, actor=Depends(manager), s
             (DemoCustomer, DemoCustomer.owner_id == uid),
             (OtpChallenge, OtpChallenge.user_id == uid),
             (UserRole, UserRole.user_id == uid),
+            # Research sample grants also reference users.id without ON DELETE CASCADE.
+            (grants, grants.c.owner_id == uid),
         ): session.execute(delete(model).where(condition))
         session.execute(update(OnboardingApplication).where(OnboardingApplication.reviewer_id == uid).values(reviewer_id=None))
         session.execute(update(IdentityReview).where(IdentityReview.reviewer_id == uid).values(reviewer_id=None))

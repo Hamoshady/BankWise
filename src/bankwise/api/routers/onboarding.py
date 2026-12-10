@@ -1,5 +1,6 @@
 """Sandbox onboarding. Application sessions never authorize banking operations."""
 import base64
+import asyncio
 import hashlib
 import hmac
 import json
@@ -23,7 +24,8 @@ from bankwise.api.routers.rag import principal_for
 from bankwise.api.transport import parse_images
 from bankwise.core.errors import AuthenticationError, Conflict, InvalidInputError, NotFound, OtpError, PermissionDenied, RateLimitExceeded, ServiceUnavailable
 from bankwise.core.otp import generate_otp, hash_otp, verify_otp, OTP_TTL_SECONDS, OTP_MAX_ATTEMPTS, OTP_RESEND_COOLDOWN_SECONDS
-from bankwise.database.accounts import create_user
+from bankwise.database.accounts import create_user, normalize_username
+from bankwise.integration.enrollment import identity_fields, missing_identity, normalize_photo
 from bankwise.database.models import OnboardingApplication as Application, SignupChallenge, DemoDeposit, DemoCustomer, DemoAccount, DemoTransaction, User, UserRole
 
 router = APIRouter(prefix='/api/v1/onboarding', tags=['onboarding'])
@@ -55,7 +57,8 @@ def view(row, data=None):
     if data is not None:
         result.update({'fields': data.get('fields', {}), 'kyc': data.get('kyc', {}), 'ocr': data.get('ocr', {}),
                        'has_images': bool(data.get('front') and data.get('back')), 'flags': data.get('flags', []),
-                       'username': data.get('username')})
+                       'username': data.get('username'), 'identity_fields': identity_fields(data.get('ocr',{})),
+                       'ocr_missing': missing_identity(data.get('ocr',{})), 'has_selfie': bool(data.get('selfie'))})
     return result
 
 def grant(row):
@@ -187,13 +190,17 @@ async def images(request: Request, session=Depends(get_session), security=Depend
     if request.headers.get('x-evidence-consent') != 'true': raise InvalidInputError('consent required')
     body = await request.body()
     pair = parse_images(request.headers.get('content-type',''), body, request.app.state.runtime.config.identity_processing.max_image_bytes)
-    result = await run_in_threadpool(service.extract_application_upload, app_id, lambda: pair)
+    try:
+        result = await asyncio.wait_for(run_in_threadpool(service.extract_application_upload, app_id, lambda: pair), timeout=90)
+    except asyncio.TimeoutError:
+        raise ServiceUnavailable('OCR timed out; retry with a clearer image after processing completes') from None
     with session.begin():
         row = own(request, session, editable=True)
         data = decode(request, row)
         data.update({'ocr': result, 'front': base64.b64encode(pair[0]).decode(), 'back': base64.b64encode(pair[1]).decode()})
         # New evidence invalidates the previous reviewed form until the customer saves it again.
         data.pop('fields', None); data.pop('kyc', None); data.pop('flags', None)
+        for key in ('selfie','selfie_nonce','selfie_expires','selfie_captured_at'): data.pop(key,None)
         row.identity_digest = None
         row.expires_at = now()+timedelta(days=7)
         row.encrypted_data = encode(request, data)
@@ -210,7 +217,7 @@ class Details(Input):
     email: str = Field(min_length=5, max_length=254, pattern=r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
     employment: Literal['employed','self_employed','student','retired','unemployed']
     income_source: str = Field(min_length=3, max_length=150)
-    purpose: str = Field(min_length=3, max_length=150)
+    purpose: Literal['daily_expenses','savings','salary_transfer','foreign_currency']
     expected_activity: Literal['under_10000','10000_50000','over_50000']
     tax_residency: str = Field(min_length=2, max_length=100)
     account_type: Literal['personal_egp']
@@ -242,6 +249,8 @@ def details(body: Details, request: Request, session=Depends(get_session), secur
             if duplicate: raise Conflict()
             row.identity_digest = fingerprint
             fields = body.model_dump(mode='json', include={'full_name','national_id','birth_date','gender','address','occupation','expiry_date'})
+            if missing_identity(data.get('ocr',{})) or fields != identity_fields(data.get('ocr',{})):
+                raise InvalidInputError('OCR identity fields are immutable; upload clearer card images')
             raw = data.get('ocr', {}).get('fields', {})
             flags = ['manual_identity_review_required']
             for name in ('national_id','birth_date','expiry_date'):
@@ -251,6 +260,53 @@ def details(body: Details, request: Request, session=Depends(get_session), secur
             security.record_access('onboarding.details_saved', str(row.id))
             return view(row, data)
     except IntegrityError: raise Conflict() from None
+
+
+@router.get('/username-availability')
+def username_availability(username: str, request: Request, session=Depends(get_session), security=Depends(get_security)):
+    security.limit_public_attempt(client_key(request))
+    with session.begin():
+        own(request, session, editable=True)
+        name=normalize_username(username)
+        exists=session.scalar(select(User.id).where(User.username==name))
+        return {'available':exists is None}
+
+@router.post('/selfie/challenge')
+def selfie_challenge(request: Request, session=Depends(get_session)):
+    with session.begin():
+        row=own(request,session,editable=True); data=decode(request,row)
+        if not data.get('fields'): raise Conflict()
+        nonce=secrets.token_urlsafe(32)
+        data['selfie_nonce']=digest(nonce); data['selfie_expires']=(now()+timedelta(minutes=5)).isoformat()
+        row.encrypted_data=encode(request,data)
+        return {'nonce':nonce,'expires_in':300}
+
+class Selfie(Input):
+    nonce: str = Field(min_length=20,max_length=100)
+    image: str = Field(min_length=100,max_length=7_000_000)
+    consent: Literal[True]
+
+@router.post('/selfie')
+def selfie(body: Selfie, request: Request, session=Depends(get_session), security=Depends(get_security)):
+    try: content=normalize_photo(base64.b64decode(body.image,validate=True))
+    except (ValueError,TypeError): raise InvalidInputError() from None
+    with session.begin():
+        row=own(request,session,editable=True); data=decode(request,row)
+        if not data.get('fields') or not hmac.compare_digest(data.get('selfie_nonce',''),digest(body.nonce)) or datetime.fromisoformat(data['selfie_expires'])<=now(): raise Conflict()
+        data['selfie']=base64.b64encode(content).decode(); data['selfie_captured_at']=now().isoformat()
+        data.pop('selfie_nonce',None); data.pop('selfie_expires',None)
+        row.encrypted_data=encode(request,data)
+        security.record_access('onboarding.selfie_captured',str(row.id))
+        return view(row,data)
+
+@router.post('/selfie/refuse')
+def refuse_camera(request: Request, session=Depends(get_session), security=Depends(get_security)):
+    with session.begin():
+        row=own(request,session,editable=True)
+        if row.user_id: raise Conflict()
+        row.status='cancelled'; row.encrypted_data=None; row.identity_digest=None; row.session_digest=None
+        security.record_access('onboarding.camera_refused',str(row.id))
+        return {'status':'cancelled'}
 
 class Credentials(Input):
     username: str = Field(min_length=3, max_length=64)
@@ -265,7 +321,7 @@ def credentials(body: Credentials, request: Request, session=Depends(get_session
         with session.begin():
             row = own(request, session, editable=True)
             data = decode(request, row)
-            if not data.get('fields') or not data.get('kyc') or not row.identity_digest: raise Conflict()
+            if not data.get('fields') or not data.get('kyc') or not data.get('selfie') or not row.identity_digest: raise Conflict()
             if row.user_id:
                 return view(row, data)  # retry never changes existing credentials
             user = create_user(session, body.username, body.password.get_secret_value(), ['applicant'], request.app.state.runtime.authorizer.policy)
@@ -285,7 +341,7 @@ def submit(request: Request, session=Depends(get_session), security=Depends(get_
         if row.status in {'pending_review','active'}: return view(row)
         if row.status not in {'draft','needs_information'}: raise Conflict()
         data = decode(request, row)
-        if not row.user_id or not data.get('front') or not data.get('back') or not row.identity_digest: raise Conflict()
+        if not row.user_id or not data.get('front') or not data.get('back') or not data.get('selfie') or not row.identity_digest: raise Conflict()
         validate_details(Details(**data['fields'], **data['kyc']))
         row.status = 'pending_review'; row.reason = None
         security.record_access('onboarding.submitted', str(row.user_id))
@@ -317,12 +373,13 @@ def review_detail(app_id: UUID, request: Request, principal=Depends(reviewer), s
     if row.user_id == UUID(principal.subject_id): raise PermissionDenied()
     security.record_access('onboarding.evidence_read', principal.subject_id)
     data = decode(request, row)
-    return {**view(row, data), 'front': data.get('front'), 'back': data.get('back')}
+    return {**view(row, data), 'front': data.get('front'), 'back': data.get('back'), 'selfie': data.get('selfie')}
 
 class Decision(Input):
     decision: Literal['approved','rejected','needs_information']
     reason: Literal['checked','unclear_images','inconsistent_data','expired_card','missing_information']
     confirmed: Literal[True]
+    selfie_matches_card: bool = False
 
 @router.post('/reviews/{app_id}/decision')
 def decide(app_id: UUID, body: Decision, request: Request, principal=Depends(reviewer), session=Depends(get_session), security=Depends(get_security)):
@@ -337,7 +394,7 @@ def decide(app_id: UUID, body: Decision, request: Request, principal=Depends(rev
         data = decode(request, row)
         if body.decision == 'approved':
             validate_details(Details(**data['fields'], **data['kyc']))
-            if not data.get('front') or not data.get('back') or not row.identity_digest: raise Conflict()
+            if not data.get('front') or not data.get('back') or not data.get('selfie') or not body.selfie_matches_card or not row.identity_digest: raise Conflict()
             user = session.scalar(select(User).where(User.id == row.user_id).with_for_update())
             if not user or not user.active or {r.role for r in user.roles} != {'applicant'}: raise Conflict()
             if session.get(DemoCustomer, user.id) or session.scalar(select(DemoAccount.id).where(DemoAccount.owner_id == user.id)): raise Conflict()
@@ -350,7 +407,7 @@ def decide(app_id: UUID, body: Decision, request: Request, principal=Depends(rev
             row.status = body.decision
         row.reason = body.reason; row.reviewer_id = UUID(principal.subject_id)
         if body.decision != 'needs_information':
-            data.pop('front', None); data.pop('back', None)
+            data.pop('front', None); data.pop('back', None); data.pop('selfie',None)
             if body.decision != 'approved': data.pop('ocr', None)
             row.encrypted_data = encode(request, data)
         security.record_access('onboarding.' + row.status, principal.subject_id)

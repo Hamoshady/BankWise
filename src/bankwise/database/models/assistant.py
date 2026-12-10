@@ -2,7 +2,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, JSON, String, LargeBinary, UniqueConstraint, FetchedValue, func, text
+from sqlalchemy import Index, BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, JSON, String, LargeBinary, UniqueConstraint, FetchedValue, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from bankwise.core.identifiers import new_opaque_uuid
@@ -31,11 +31,16 @@ class DemoAccount(Base):
 
 class DemoTransaction(Base):
     __tablename__ = "demo_transactions"
-    __table_args__ = (CheckConstraint("amount > 0", name="ck_demo_tx_amount"),
+    __table_args__ = (Index('ix_demo_tx_source_created','source_id','created_at'),
+                      Index('ix_demo_tx_destination_created','destination_id','created_at'),
+                      CheckConstraint("amount > 0", name="ck_demo_tx_amount"),
                       UniqueConstraint('reference', name='uq_demo_transaction_reference'),
                       CheckConstraint("reference ~ '^BW-[0-9]{8}-[0-9]{6}$'", name='ck_demo_transaction_reference'))
     reference: Mapped[str] = mapped_column(String(24), nullable=False, server_default=FetchedValue())
     id: Mapped[UUID] = mapped_column(primary_key=True, default=new_opaque_uuid)
+    flow_kind: Mapped[str | None] = mapped_column(String(16))
+    category: Mapped[str | None] = mapped_column(String(16))
+    merchant: Mapped[str | None] = mapped_column(String(60))
     operation_id: Mapped[UUID] = mapped_column(unique=True)
     source_id: Mapped[UUID | None] = mapped_column(ForeignKey("demo_accounts.id"))
     destination_id: Mapped[UUID] = mapped_column(ForeignKey("demo_accounts.id"))

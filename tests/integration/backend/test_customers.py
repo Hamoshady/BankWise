@@ -76,6 +76,29 @@ def test_delete_nonzero_account_and_shared_transaction(customers):
         assert s.scalar(select(func.count()).select_from(DemoDeposit))==0
     assert a.client.request('DELETE',path,headers=a.staff,json={'confirmation':'client_0','confirmed':True}).status_code==404
 
+def test_delete_clears_deposit_receipts_and_research_grants(customers):
+    from bankwise.database.financial_schema import client, district, grants
+    a=customers; uid=a.customer_ids[0]
+    grant_client=999999
+    with a.db.session() as s, s.begin():
+        s.execute(district.insert().values(district_id=grant_client))
+        s.execute(client.insert().values(client_id=grant_client, district_id=grant_client))
+        s.execute(grants.insert().values(owner_id=uid, client_id=grant_client))
+        # A receipt the deleted user recorded for another customer's account: its transaction must
+        # survive (the owner's balance is untouched) but the actor reference must not block deletion.
+        tx=DemoTransaction(operation_id=uuid4(), destination_id=a.account_ids[1], amount=500)
+        s.add(tx); s.flush()
+        deposit_id=uuid4()
+        s.add(DemoDeposit(id=deposit_id, transaction_id=tx.id, actor_id=uid, note='Synthetic staff receipt'))
+    r=a.client.request('DELETE',ROOT+'/'+str(uid),headers=a.staff,json={'confirmation':'client_0','confirmed':True})
+    assert r.status_code==200,r.text
+    with a.db.session() as s:
+        assert s.get(User,uid) is None
+        assert s.get(DemoDeposit,deposit_id) is None
+        assert s.scalar(select(func.count()).select_from(grants).where(grants.c.owner_id==uid))==0
+        assert s.get(DemoAccount,a.account_ids[1]).balance==12301
+        assert s.scalar(select(func.count()).select_from(DemoTransaction))==1
+
 def test_unique_edit_rolls_back(customers):
     a=customers;uid=a.customer_ids[0]
     r=a.client.patch(ROOT+'/'+str(uid),headers=a.staff,json={'username':'client_1','phone':'','active':False})

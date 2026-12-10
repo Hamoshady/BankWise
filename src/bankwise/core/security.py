@@ -10,7 +10,7 @@ import errno
 import logging
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional
 
@@ -74,6 +74,7 @@ class Principal:
 
     subject_id: str
     roles: FrozenSet[str]
+    issued_at: float | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.subject_id, str) or not _SUBJECT_RE.match(self.subject_id):

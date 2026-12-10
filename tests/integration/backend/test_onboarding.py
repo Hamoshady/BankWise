@@ -12,10 +12,11 @@ from bankwise.api.routers.onboarding import now
 from test_api import api, password_hash, PASSWORD
 
 ROOT='/api/v1/onboarding'
-DATA=dict(full_name='Synthetic Test Customer',national_id='29901010101010',birth_date='1999-01-01',gender='male',address='Synthetic test address',occupation='Test engineer',expiry_date='2030-01-01',email='synthetic@example.invalid',employment='employed',income_source='Salary',purpose='Test account',expected_activity='under_10000',tax_residency='Egypt',account_type='personal_egp',consent=True)
+DATA=dict(full_name='Synthetic Test Customer',national_id='29901010101010',birth_date='1999-01-01',gender='male',address='Synthetic test address',occupation='Test engineer',expiry_date='2030-01-01',email='synthetic@example.invalid',employment='employed',income_source='Salary',purpose='daily_expenses',expected_activity='under_10000',tax_residency='Egypt',account_type='personal_egp',consent=True)
 
 @pytest.fixture
-def setup(api):
+def setup(api, monkeypatch):
+    monkeypatch.setattr(api.app.state.identity, "extract_application_upload", lambda *a: {"fields": {"first_name":"Synthetic", "other_names":"Test Customer", "national_id":DATA["national_id"], "birth_date":DATA["birth_date"], "address_line1":DATA["address"], "job":DATA["occupation"], "expiry_date":DATA["expiry_date"]}})
     api.app.state.banking_demo=True
     api.app.state.review_key=Fernet.generate_key().decode()
     with api.db.session() as s, s.begin():
@@ -43,9 +44,16 @@ def prepare(api,phone='+201055555001',username='new_customer',national_id=None):
     if national_id:data['national_id']=national_id
     response=api.client.put(ROOT+'/details',headers=h,json=data)
     assert response.status_code==200,response.text
+    capture_selfie(api,h)
     response=api.client.post(ROOT+'/credentials',headers=h,json={'username':username,'password':PASSWORD,'confirmation':PASSWORD})
     assert response.status_code==200,response.text
     return app,h
+
+def capture_selfie(api,h):
+    import base64
+    nonce=api.client.post(ROOT+'/selfie/challenge',headers=h).json()['nonce']
+    response=api.client.post(ROOT+'/selfie',headers=h,json={'nonce':nonce,'image':base64.b64encode(api.image).decode(),'consent':True})
+    assert response.status_code==200,response.text
 
 def login(api,username):
     response=api.client.post('/api/v1/auth/login',json={'username':username,'password':PASSWORD})
@@ -57,7 +65,7 @@ def login(api,username):
     return {'Authorization':'Bearer '+response.json()['access_token']}
 
 def decision(api,app,decision='approved',reason='checked'):
-    return api.client.post(ROOT+'/reviews/'+app['id']+'/decision',headers=api.staff,json={'decision':decision,'reason':reason,'confirmed':True})
+    return api.client.post(ROOT+'/reviews/'+app['id']+'/decision',headers=api.staff,json={'decision':decision,'reason':reason,'confirmed':True,'selfie_matches_card':True})
 
 def test_full_review_activation_and_idempotent_deposit(setup):
     api=setup

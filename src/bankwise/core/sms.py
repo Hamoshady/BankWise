@@ -64,7 +64,7 @@ class HttpSmsProvider:
         headers = {"Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = "Bearer " + self._api_key
-        payload = {"to": phone_e164, "message": f"Your BankWise verification code is {code}",
+        payload = {"to": phone_e164, "message": f"Your SAM-BANK verification code is {code}",
                    "reference": reference}
         try:
             # trust_env=False: never route credentials through an ambient proxy from the environment.

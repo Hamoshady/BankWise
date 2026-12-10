@@ -122,6 +122,10 @@ def create_app(*, directory=None, environ=None, root=None, processor_factory=Non
     install_error_handlers(app)
     app.include_router(health.router)
     app.include_router(auth.router)
+    from bankwise.api.routers import recovery
+    app.include_router(recovery.router)
+    from bankwise.api.routers import financial_profile
+    app.include_router(financial_profile.router)
     app.include_router(identity.router)
     from bankwise.api.routers import identity_review
     app.include_router(identity_review.router)

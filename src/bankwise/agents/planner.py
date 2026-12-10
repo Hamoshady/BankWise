@@ -16,7 +16,7 @@ DESCRIPTIONS = {
  'search_knowledge_base':'CIB product policies and limits: Bedaya بداية daily/monthly limits الحد اليومي والشهري, maximum balance أقصى رصيد, loan terms شروط القرض, fees الرسوم; HOW-to questions; general questions or negated actions',
  'execute_transfer':'User explicitly asks to send money now, NOT a question about transfer fees or instructions',
  'compare_loan_offers':'Compare fictional bank loans and recommend lowest total cost or monthly installment / قارن القروض وأفضل قرض لعربية أو مشروع',
- 'check_eligibility':'Check whether a demo loan application can be submitted',
+ 'check_eligibility':'سماحيتي بالقرض / Loan allowance. Check whether a demo loan application can be submitted',
  'calc_installments':'Calculate a repayment estimate',
  'create_loan_request':'Prepare an OTP-gated draft ONLY after the user selects an existing comparison offer; otherwise use compare_loan_offers',
  'check_kyc_status':'Read identity verification status',

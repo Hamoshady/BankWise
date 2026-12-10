@@ -35,7 +35,7 @@ class TransportMiddleware:
                 return await error_response(RateLimitExceeded(retry_after_seconds=1))(scope, receive, safe_send)
             self.inflight += 1
             try:
-                limit = self.max_body_bytes if scope["path"] in {"/api/v1/identity/verify", "/api/v1/identity/extract", "/api/v1/identity/reviews", "/api/v1/onboarding/images"} else 16 * 1024
+                limit = self.max_body_bytes if scope["path"] in {"/api/v1/identity/verify", "/api/v1/identity/extract", "/api/v1/identity/reviews", "/api/v1/onboarding/images", "/api/v1/onboarding/selfie"} else 16 * 1024
                 lengths = [v for k, v in scope["headers"] if k.lower() == b"content-length"]
                 if lengths:
                     if len(lengths) != 1 or not lengths[0].isdigit():

@@ -21,7 +21,7 @@ def statement_pdf(statement):
     styles['Title'].fontName = 'StatementBold'
     historical = statement.get('historical', False)
     currency = 'CZK' if historical else 'EGP'
-    blocks = [Paragraph('BankWise - Historical research statement' if historical else 'BankWise - DEMO statement', styles['Title']),
+    blocks = [Paragraph('SAM-BANK - Historical research statement' if historical else 'SAM-BANK - DEMO statement', styles['Title']),
               Paragraph('PKDD99 / CTU historical CZK records. Not CIB accounts. Most recent 100 transactions. Not bank-issued.' if historical else 'Simulated EGP funds. Most recent 100 transactions. Not a bank-issued statement.', styles['Normal']),
               Spacer(1, 18)]
     for account in statement['accounts']:
@@ -42,6 +42,6 @@ def statement_pdf(statement):
                               ('TOPPADDING', (0, 0), (-1, -1), 8),
                               ('LINEBELOW', (0, 0), (-1, -1), .3, colors.lightgrey)]))
     blocks.append(table)
-    SimpleDocTemplate(output, title='BankWise DEMO statement', author='BankWise',
+    SimpleDocTemplate(output, title='SAM-BANK DEMO statement', author='SAM-BANK',
                       leftMargin=48, rightMargin=48).build(blocks)
     return output.getvalue()

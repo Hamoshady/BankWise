@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import time
 import re
 from typing import Any, Dict, List, Mapping, Optional
 
@@ -140,9 +141,12 @@ class IdOcrAdapter:
 
     def process(self, front_image: bytes, back_image: bytes) -> ProcessorOutput:
         front, back = decode_image(front_image), decode_image(back_image)
+        deadline = getattr(getattr(self._pipeline, "engine", None), "_deadline", None)
+        if deadline is not None: deadline.until = time.monotonic() + 80
         try:
             result = self._pipeline.process(front=front, back=back)
         finally:
+            if deadline is not None: deadline.until = float("inf")
             del front, back
         public = getattr(result, "public", None)
         if not isinstance(public, Mapping):

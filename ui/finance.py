@@ -1,3 +1,4 @@
+from i18n import t, localized_format
 """Planning controls share the assistant API and its owner-scoped conversations."""
 import streamlit as st
 
@@ -12,62 +13,67 @@ TOOLS = {'financial_summary': 'ملخص الميزانية', 'forecast_balance':
 
 def render(data):
     if data.get('validation_error'):
-        st.warning('راجع أرقام الميزانية ثم أرسل التصحيح.')
+        st.warning(t('راجع أرقام الميزانية ثم أرسل التصحيح.'))
     if 'goal_status' in data:
         cols = st.columns(3)
-        cols[0].metric('المتبقي للهدف', f"{float(data['remaining_goal']):,.2f} EGP")
-        cols[1].metric('الفائض الشهري بعد التخفيضات', f"{float(data['monthly_savings_after_cuts']):,.2f} EGP")
-        cols[2].metric('العجز المتوقع عن الهدف', f"{float(data['remaining_gap']):,.2f} EGP")
+        cols[0].metric(t('المتبقي للهدف'), f"{float(data['remaining_goal']):,.2f} EGP")
+        cols[1].metric(t('الفائض الشهري بعد التخفيضات'), f"{float(data['monthly_savings_after_cuts']):,.2f} EGP")
+        cols[2].metric(t('العجز المتوقع عن الهدف'), f"{float(data['remaining_gap']):,.2f} EGP")
         total = float(data['goal_amount'])
         st.progress(min(1.0, float(data['saved_so_far']) / total) if total else 1.0,
-                    text='التقدم حسب المبلغ الذي أكدته، وليس رصيد الحساب')
+                    text=t('التقدم حسب المبلغ الذي أكدته، وليس رصيد الحساب'))
     elif 'forecast_balance' in data:
-        st.metric('رصيد نهاية الشهر التقديري', f"{float(data['forecast_balance']):,.2f} EGP")
-        st.caption('تاريخ التقدير: ' + data['as_of'])
+        st.metric(t('رصيد نهاية الشهر التقديري'), f"{float(data['forecast_balance']):,.2f} EGP")
+        st.caption(t('تاريخ التقدير: ' + data['as_of']))
     summary = data.get('summary')
     if summary and summary.get('categories'):
-        st.dataframe([{'الفئة': CATEGORIES.get(k, k), 'المصروف الشهري': float(v)} for k, v in summary['categories'].items()],
+        st.dataframe(t([{'الفئة': CATEGORIES.get(k, k), 'المصروف الشهري': float(v)} for k, v in summary['categories'].items()]),
                      hide_index=True, use_container_width=True)
-        st.caption('مصروفات غير موزعة على التصنيفات: ' + summary['unclassified_expenses'] + ' EGP')
+        st.caption(t('مصروفات غير موزعة على التصنيفات: ' + summary['unclassified_expenses'] + ' EGP'))
 
 
 def page(api, attempt, results_view):
-    st.title('مساعد التخطيط المالي والادخار')
-    st.caption('اكتب هدفك في المساعد الذكي أو استخدم النموذج. الحسابات بالجنيه، ولا يتم حجز أو تحويل فلوس.')
-    st.info('أدخل الدخل والمصروفات الشهرية المعتادة. الإيداعات والتحويلات في حسابك لا تحدد وحدها دخلك أو مشترياتك.')
-    mode = st.selectbox('الخدمة', list(TOOLS), format_func=TOOLS.get, key='finance_mode')
+    st.title(t('مساعد التخطيط المالي والادخار'))
+    st.caption(t('اكتب هدفك في المساعد الذكي أو استخدم النموذج. الحسابات بالجنيه، ولا يتم حجز أو تحويل فلوس.'))
+    st.info(t('أدخل الدخل والمصروفات الشهرية المعتادة. الإيداعات والتحويلات في حسابك لا تحدد وحدها دخلك أو مشترياتك.'))
+    mode = st.selectbox(t('الخدمة'), list(TOOLS), format_func=localized_format(TOOLS.get), key='finance_mode')
     conversation = st.session_state.get('finance_conversation')
     if mode == 'review_savings_goal':
-        st.caption('استخدم نفس محادثة الخطة الأصلية. المبلغ المدخر والشهور المنقضية إجماليان منذ بداية الهدف.')
-        conversation = st.text_input('معرّف محادثة الهدف', value=conversation or '', key='finance_review_id')
+        st.caption(t('استخدم نفس محادثة الخطة الأصلية. المبلغ المدخر والشهور المنقضية إجماليان منذ بداية الهدف.'))
+        conversation = st.text_input(t('معرّف محادثة الهدف'), value=conversation or '', key='finance_review_id')
+    from customer_profile import form
+    form(api,attempt)
+    saved_response=attempt(lambda:api().request('GET','/api/v1/financial-profile'))
+    saved=(saved_response or {}).get('values',{})
+    saved_profile=saved
     with st.form('finance_form'):
-        income = st.number_input('الدخل الشهري', min_value=0.0, max_value=100000000.0, value=0.0, key='finance_income')
-        expenses = st.number_input(LABELS['monthly_expenses'], min_value=0.0, max_value=100000000.0, value=0.0, key='finance_expenses')
+        income = st.number_input(t('الدخل الشهري'), min_value=0.0, max_value=100000000.0, value=float(saved.get('monthly_income',0)), key='finance_income')
+        expenses = st.number_input(t(LABELS['monthly_expenses']), min_value=0.0, max_value=100000000.0, value=float(saved.get('monthly_expenses',0)), key='finance_expenses')
         values = {'monthly_income': f'{income:.2f}', 'monthly_expenses': f'{expenses:.2f}'}
         if mode == 'plan_savings':
-            goal = st.number_input(LABELS['goal_amount'], min_value=0.0, max_value=100000000.0, value=50000.0, key='finance_goal')
+            goal = st.number_input(t(LABELS['goal_amount']), min_value=0.0, max_value=100000000.0, value=50000.0, key='finance_goal')
             values['goal_amount'] = f'{goal:.2f}'
-            values['months'] = st.number_input(LABELS['months'], min_value=1, max_value=360, value=6, key='finance_months')
+            values['months'] = st.number_input(t(LABELS['months']), min_value=1, max_value=360, value=6, key='finance_months')
         if mode == 'review_savings_goal':
-            saved = st.number_input(LABELS['saved_so_far'], min_value=0.0, max_value=100000000.0, value=0.0, key='finance_saved')
+            saved = st.number_input(t(LABELS['saved_so_far']), min_value=0.0, max_value=100000000.0, value=0.0, key='finance_saved')
             values['saved_so_far'] = f'{saved:.2f}'
-            values['elapsed_months'] = st.number_input(LABELS['elapsed_months'], min_value=0, max_value=360, value=1, key='finance_elapsed')
+            values['elapsed_months'] = st.number_input(t(LABELS['elapsed_months']), min_value=0, max_value=360, value=1, key='finance_elapsed')
         if mode == 'forecast_balance':
-            received = st.number_input(LABELS['income_received'], min_value=0.0, max_value=100000000.0, value=0.0, key='finance_received')
+            received = st.number_input(t(LABELS['income_received']), min_value=0.0, max_value=100000000.0, value=0.0, key='finance_received')
             values['income_received'] = f'{received:.2f}'
-        with st.expander('توزيع المصروفات وتخفيضات تختارها بنفسك · اختياري'):
-            categories = {k: st.number_input(label + ' شهريًا', min_value=0.0, max_value=100000000.0, value=0.0, key='finance_category_' + k)
+        with st.expander(t('توزيع المصروفات وتخفيضات تختارها بنفسك · اختياري')):
+            categories = {k: st.number_input(t(label + ' شهريًا'), min_value=0.0, max_value=100000000.0, value=float(saved_profile.get('expense_categories',{}).get(k,0)), key='finance_category_' + k)
                           for k, label in CATEGORIES.items()}
             values['expense_categories'] = {k: f'{v:.2f}' for k, v in categories.items() if v}
-            cuts = {k: st.number_input('أوافق على تخفيض الجزء الاختياري من ' + CATEGORIES[k], min_value=0.0,
-                                      max_value=100000000.0, value=0.0, key='finance_cut_' + k) for k in ('purchases', 'dining')}
+            cuts = {k: st.number_input(t('أوافق على تخفيض الجزء الاختياري من ' + CATEGORIES[k]), min_value=0.0,
+                                      max_value=100000000.0, value=float(saved_profile.get('cut_limits',{}).get(k,0)), key='finance_cut_' + k) for k in ('purchases', 'dining')}
             values['cut_limits'] = {k: f'{v:.2f}' for k, v in cuts.items() if v}
-            st.caption('التخفيض لا يتجاوز مصروف الفئة. الفواتير والأقساط والإيجار والأساسيات محمية.')
-        submit = st.form_submit_button('احسب الخطة' if mode == 'plan_savings' else 'عرض النتيجة', type='primary',
+            st.caption(t('التخفيض لا يتجاوز مصروف الفئة. الفواتير والأقساط والإيجار والأساسيات محمية.'))
+        submit = st.form_submit_button(t('احسب الخطة' if mode == 'plan_savings' else 'عرض النتيجة'), type='primary',
                                        disabled=bool(st.session_state.get('pending')))
     if submit:
         if mode == 'review_savings_goal' and not conversation:
-            st.error('أدخل معرّف محادثة الهدف الأول.')
+            st.error(t('أدخل معرّف محادثة الهدف الأول.'))
         else:
             response = attempt(lambda: api().chat(TOOLS[mode], tool=mode, arguments=values,
                 conversation_id=conversation if mode == 'review_savings_goal' else None))
@@ -78,5 +84,5 @@ def page(api, attempt, results_view):
     if st.session_state.get('finance_result'):
         response = st.session_state.finance_result
         results_view(response, context='finance_page')
-        st.caption('معرّف المحادثة لمراجعة الهدف أو استكماله في المساعد الذكي:')
+        st.caption(t('معرّف المحادثة لمراجعة الهدف أو استكماله في المساعد الذكي:'))
         st.code(response['conversation_id'], language=None)

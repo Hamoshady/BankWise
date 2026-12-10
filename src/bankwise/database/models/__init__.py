@@ -25,6 +25,7 @@ class User(Base):
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=new_opaque_uuid)
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(512), nullable=False)
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     # OTP destination. Set by an operator after out-of-band verification; login never accepts a phone number.
     phone_e164: Mapped[str | None] = mapped_column(String(20))
@@ -100,3 +101,5 @@ from bankwise.database.models.assistant import (DemoCustomer, DemoAccount, DemoT
 from bankwise.database import financial_schema  # noqa: E402,F401
 from bankwise.database import graph_schema  # noqa: E402,F401
 from bankwise.database.models.onboarding import OnboardingApplication, SignupChallenge, DemoDeposit  # noqa: E402,F401
+
+from bankwise.database.models.experience import FinancialProfile, PasswordResetChallenge

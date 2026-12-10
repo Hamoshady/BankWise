@@ -155,17 +155,18 @@ class TokenService:
         (for example `passwords.verify_password`) have been checked."""
         if not isinstance(principal, Principal):
             raise InvalidInputError("issue() needs a Principal")
-        now = self._now()
+        precise = self._clock().timestamp()
+        now = int(precise)
         claims = {
             "iss": self._settings.issuer, "aud": self._settings.audience, "sub": principal.subject_id,
             "roles": sorted(principal.roles), "typ": TOKEN_TYPE, "jti": uuid.uuid4().hex,
-            "iat": now, "nbf": now, "exp": now + self._settings.access_token_ttl_seconds,
+            "iat": now, "iat_precise": precise, "nbf": now, "exp": now + self._settings.access_token_ttl_seconds,
         }
         return jwt.encode(claims, self._secret.reveal(), algorithm=ALGORITHM)
 
     def authenticate(self, token: str) -> Principal:
         claims = self._verified_claims(token)
-        return Principal(claims["sub"], frozenset(claims["roles"]))
+        return Principal(claims["sub"], frozenset(claims["roles"]), issued_at=claims.get("iat_precise", claims["iat"]))
 
     def revoke(self, token: str) -> str:
         """Revoke a currently valid token until its natural expiry. Returns its jti (an opaque random id)."""
@@ -226,6 +227,9 @@ class TokenService:
             raise _fail("wrong_audience")
         exp, iat, nbf = claims["exp"], claims["iat"], claims["nbf"]
         if not (_is_int(exp) and _is_int(iat) and _is_int(nbf)):
+            raise _fail("invalid_claims")
+        precise = claims.get("iat_precise", iat)
+        if type(precise) not in (int, float) or not iat <= precise < iat + 1:
             raise _fail("invalid_claims")
         now, leeway = self._now(), self._settings.leeway_seconds
         if exp <= now - leeway:

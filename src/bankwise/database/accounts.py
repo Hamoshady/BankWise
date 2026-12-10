@@ -39,6 +39,8 @@ class Accounts:
             raise AuthenticationError() from None
         with self.database.session() as session:
             user = session.get(User, user_id)
+            if user and user.password_changed_at and (principal.issued_at is None or principal.issued_at <= user.password_changed_at.timestamp()):
+                raise AuthenticationError()
             if user is None or not user.active or frozenset(r.role for r in user.roles) != principal.roles:
                 raise AuthenticationError()
 

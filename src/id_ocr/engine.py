@@ -45,6 +45,7 @@ class OcrEngine:
         self.cfg = cfg or OcrConfig()
         self._readers: Dict[str, Any] = {}
         self._lock = threading.Lock()          # one OCR call at a time on the GPU
+        self._deadline = threading.local()
         self._gpu: Optional[bool] = None
         self.fallback_reason: Optional[str] = None
         self.calls = 0
@@ -106,6 +107,8 @@ class OcrEngine:
     # --------------------------------------------------------------- inference
     def _timed(self, fn, *a, **kw):
         with self._lock:
+            if time.monotonic() >= getattr(self._deadline, "until", float("inf")):
+                raise EngineError("ocr_timeout", "OCR processing time limit reached; use clearer images.")
             t0 = time.perf_counter()
             try:
                 return fn(*a, **kw)

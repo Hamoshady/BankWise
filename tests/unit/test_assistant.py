@@ -11,7 +11,7 @@ from bankwise.agents.contracts import ChatInput, ConfirmationInput
 from bankwise.agents.workflow import AssistantWorkflow, route
 from bankwise.core.errors import Conflict, InvalidInputError, NotFound, PermissionDenied, ServiceUnavailable
 from bankwise.database.models import (AssistantAudit, AssistantConversation, AssistantOperation,
-                                     DemoAccount, DemoCustomer, DemoLoan, DemoTransaction)
+                                     DemoAccount, DemoCustomer, DemoLoan, DemoTransaction, FinancialProfile)
 
 
 @pytest.fixture
@@ -19,7 +19,7 @@ def bank():
     engine = create_engine('sqlite://')
     with engine.begin() as conn:
         conn.execute(text('CREATE TABLE users (id CHAR(32) PRIMARY KEY)'))
-        for model in (DemoCustomer, DemoAccount, DemoTransaction, DemoLoan, AssistantConversation, AssistantOperation, AssistantAudit):
+        for model in (DemoCustomer, DemoAccount, DemoTransaction, DemoLoan, AssistantConversation, AssistantOperation, AssistantAudit, FinancialProfile):
             if model is DemoAccount:
                 # SQLite test double for the PostgreSQL sequence-backed column.
                 conn.execute(text("""CREATE TABLE demo_accounts (
@@ -30,7 +30,7 @@ def bank():
             elif model is DemoTransaction:
                 conn.execute(text("""CREATE TABLE demo_transactions (
                     id CHAR(32) PRIMARY KEY, operation_id CHAR(32) UNIQUE,
-                    source_id CHAR(32), destination_id CHAR(32), amount BIGINT,
+                    source_id CHAR(32), destination_id CHAR(32), amount BIGINT, category VARCHAR(16), merchant VARCHAR(60), flow_kind VARCHAR(16),
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                     reference VARCHAR(24) NOT NULL UNIQUE DEFAULT
                     ('BW-20261120-' || printf('%06d', abs(random() % 1000000))))"""))
@@ -224,3 +224,28 @@ def test_open_and_close_account_require_gate(bank):
     service.confirm(UUID(response['operation']['id']), ConfirmationInput(approved=True, otp=service.delivery[2]))
     bank[0].commit()
     assert bank[0].get(DemoAccount, UUID(account_id)).status == 'closed'
+
+
+def test_saved_budget_does_not_override_new_egyptian_input(bank):
+    from bankwise.agents.customer_finance import save_values, stored_values
+    service=workflow(bank)
+    save_values(service.bank,{'monthly_income':'10000.00','monthly_expenses':'5000.00','existing_installments':'1000.00'})
+    result=service.chat(ChatInput(message='مرتبي ٢٠٠٠٠ ومصاريفي ٨٠٠٠',tool='plan_savings',arguments={'goal_amount':'30000','months':6}))
+    assert result['status']=='completed'
+    saved=stored_values(service.bank)
+    from decimal import Decimal
+    assert Decimal(saved['monthly_income'])==20000 and Decimal(saved['monthly_expenses'])==8000
+    assert saved['living_expenses']=='7000.00'
+    fresh=workflow(bank).chat(ChatInput(message='plan',language='en',tool='plan_savings',arguments={'goal_amount':'30000','months':6}))
+    assert fresh['status']=='completed' and 'Goal:' in fresh['answer']
+
+
+def test_savings_target_returns_immediately_when_database_has_no_budget(bank):
+    service=workflow(bank)
+    result=service.chat(ChatInput(message='عايز أحوش ٥٠ ألف في ٦ شهور'))
+    assert result['status']=='completed' and not result['missing']
+    data=result['results'][0]['data']
+    assert data['monthly_target']=='8333.34' and data['feasibility'] is None
+    assert data['target_only'] and 'current_balance' in data
+    restored=service.response(service.conversation(UUID(result['conversation_id'])))
+    assert restored['results'][0]['data']['monthly_target']=='8333.34'

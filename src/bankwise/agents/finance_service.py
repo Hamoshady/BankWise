@@ -78,3 +78,26 @@ def run(tool, values, old, bank, as_of=None):
         context['updated_at'] = as_of.isoformat()
     context['last_result'] = {'tool': tool, 'data': result}
     return result, context
+
+
+def target_without_budget(values, bank):
+    """Return the calculable target without inventing a budget or spending cash balances."""
+    from decimal import ROUND_CEILING
+    goal=Decimal(values['goal_amount'])
+    saved=Decimal(values.get('saved_so_far',0))
+    months=values['months']
+    elapsed=values.get('elapsed_months',0)
+    if elapsed>months:
+        raise ValueError('elapsed months exceed goal duration')
+    remaining=max(Decimal(0),goal-saved)
+    duration=months-elapsed
+    target=(remaining/duration).quantize(Decimal('.01'),rounding=ROUND_CEILING) if duration else None
+    ledger=ledger_snapshot(bank,finance.today())
+    answer=(f"هدفك {finance.display(goal)} خلال {months} شهور. "
+            +(f"المطلوب ادخاره شهريًا {finance.display(target)}." if target is not None else 'انتهت مدة الهدف؛ حدّد مدة جديدة للمبلغ المتبقي.')
+            +f" رصيد حساباتك الحالي {finance.display(ledger['current_balance'])}. "
+            +'قرأت بيانات حسابك، لكن لا توجد ميزانية شهرية مكتملة لتقييم إمكانية تحقيق الهدف. الرصيد ليس دخلًا شهريًا ولا يُعتبر مخصصًا للهدف تلقائيًا.')
+    return {'target_only':True,'goal_amount':finance.money(goal),'months':months,
+            'monthly_target':finance.money(target) if target is not None else None,
+            'remaining_goal':finance.money(remaining),'current_balance':ledger['current_balance'],
+            'feasibility':None,'source':'goal_and_account_ledger','answer':answer}

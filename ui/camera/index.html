@@ -1,0 +1,12 @@
+<!doctype html><html><head><meta charset="utf-8"><style>body{font:16px Arial;text-align:center;margin:0}video{width:100%;max-height:340px;border-radius:16px;background:#142e39}button{padding:12px 22px;background:#087f72;color:white;border:0;border-radius:8px;margin:8px;cursor:pointer}#error{color:#b40000}</style></head><body>
+<video id="video" autoplay playsinline muted></video><p id="error"></p><button id="start"></button><button id="capture" disabled></button>
+<script>
+const start=document.getElementById('start'),capture=document.getElementById('capture'),video=document.getElementById('video'),error=document.getElementById('error');
+let stream,args={},sent=false;
+function post(type,extra={}){window.parent.postMessage({isStreamlitMessage:true,type,...extra},'*')}
+function stop(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null}
+window.addEventListener('message',e=>{if(e.data.type==='streamlit:render'){args=e.data.args;document.body.dir=args.language==='en'?'ltr':'rtl';start.textContent=args.language==='en'?'Enable camera':'فتح الكاميرا';capture.textContent=args.language==='en'?'Take photo':'التقاط الصورة';post('streamlit:setFrameHeight',{height:430})}});
+start.onclick=async()=>{try{stop();stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}},audio:false});video.srcObject=stream;capture.disabled=false;sent=false}catch(e){error.textContent=args.language==='en'?'Camera unavailable. Enable access and restart registration.':'الكاميرا غير متاحة. اسمح باستخدامها وابدأ التسجيل من جديد.';post('streamlit:setComponentValue',{value:{status:'denied',nonce:args.nonce},dataType:'json'})}};
+capture.onclick=()=>{if(!stream||sent||!video.videoWidth)return;let canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;canvas.getContext('2d').drawImage(video,0,0);sent=true;stop();capture.disabled=true;post('streamlit:setComponentValue',{value:{status:'captured',nonce:args.nonce,image:canvas.toDataURL('image/jpeg',0.9).split(',')[1]},dataType:'json'})};
+window.addEventListener('pagehide',stop);post('streamlit:componentReady',{apiVersion:1});
+</script></body></html>
