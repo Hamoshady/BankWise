@@ -92,7 +92,7 @@ def test_http_provider_sends_over_a_non_proxied_https_request(monkeypatch):
     provider.send("+201000000123", "314159", reference="challenge-1")
     url, payload, headers, kwargs = _Client.last
     assert url == "https://sms.example/api"
-    assert payload == {"to": "+201000000123", "message": "Your BankWise verification code is 314159",
+    assert payload == {"to": "+201000000123", "message": "Your SAM-BANK verification code is 314159",
                        "reference": "challenge-1"}
     assert headers["Authorization"] == "Bearer gateway-key"
     assert kwargs == {"timeout": 5.0, "trust_env": False}

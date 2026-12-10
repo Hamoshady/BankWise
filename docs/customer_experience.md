@@ -17,7 +17,7 @@ Each approved customer has an owner-scoped persisted budget. New conversations u
 
 Ledger analysis uses three completed Cairo calendar months, all matching records (not a UI page), explicit classifications and excludes internal transfers. Shared account transfers cannot be relabelled as salary or spending. Unknown records are reported, and incomplete coverage does not replace the declared budget. These classifications are self-reported, not proof of income.
 
-“My loan allowance” reads the reviewed DOB and saved budget. Mazen's educational policy uses 12% nominal reducing-balance interest, a 35% debt ratio, EGP 10,000–100,000 and 6–36 months. A further cash-surplus limit protects expenses and the emergency buffer. Hypothetical spending cuts cannot make a loan eligible. This scenario is separate from the existing fictional multi-bank products; it is not a real credit approval.
+Both visible loan comparison forms read the current customer's stored profile and reviewed DOB. The customer chooses product, amount, term and optionally ranking priority. Three fictional offers per product are evaluated against product limits, debt ratio, cash surplus, age 21–60, age at maturity at most 65 and available balance for upfront fees. Missing data is distinguished from rejection. A pending loan request prevents another application. Before a database-bound quote can be submitted, its profile and available fees are checked again, alongside the existing quote expiry, policy version, ownership and OTP gates. These are project rules, not a real credit approval. The standalone legacy allowance summary retains the separate educational 12%/35% policy; it is not the rate used for all comparison offers.
 
 ## OCR limits
 

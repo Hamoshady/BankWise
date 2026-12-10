@@ -117,7 +117,7 @@ def create_app(*, directory=None, environ=None, root=None, processor_factory=Non
                 database.close()
 
     errors = {status: {"model": ErrorResponse} for status in (401, 403, 404, 409, 413, 422, 429, 500, 503)}
-    app = FastAPI(title="Bankwise AI", version="0.3.0", lifespan=lifespan, debug=False, responses=errors)
+    app = FastAPI(title="SAM-BANK", version="0.3.0", lifespan=lifespan, debug=False, responses=errors)
     app.add_middleware(TransportMiddleware, max_body_bytes=2 * config.identity_processing.max_image_bytes + 16 * 1024)
     install_error_handlers(app)
     app.include_router(health.router)

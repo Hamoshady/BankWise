@@ -9,9 +9,9 @@ def test_comparison_selection_and_otp(app, monkeypatch):
     original = Client.chat
 
     def chat(self, message, *, tool=None, arguments=None, conversation_id=None):
-        if tool == 'compare_loan_offers':
+        if tool == 'check_eligibility':
             calls.append(('chat', tool, arguments))
-            quote = advise(arguments, uuid4(), CONVERSATION)
+            quote = advise({**arguments, 'monthly_income':'20000','existing_installments':'3000','living_expenses':'8000','emergency_buffer':'2000'}, uuid4(), CONVERSATION)
             return {'status': 'completed', 'conversation_id': CONVERSATION, 'answer': quote['answer'],
                     'results': [{'tool': tool, 'data': quote}], 'missing': [], 'operation': None}
         return original(self, message, tool=tool, arguments=arguments, conversation_id=conversation_id)
@@ -19,9 +19,7 @@ def test_comparison_selection_and_otp(app, monkeypatch):
     monkeypatch.setattr(Client, 'chat', chat)
     login(at)
     at.radio[0].set_value('القروض').run()
-    for key, value in [('monthly_income', 20000.0), ('existing_installments', 3000.0),
-                       ('living_expenses', 8000.0), ('emergency_buffer', 2000.0)]:
-        at.number_input(key='loan_' + key).set_value(value)
+    assert not any(n.key and n.key.startswith('loan_monthly') for n in at.number_input)
     button(at, 'قارن العروض').click().run()
     assert not at.exception
     assert 'pending' not in at.session_state
@@ -47,8 +45,8 @@ def test_no_match_has_reasons_and_no_application_button(app, monkeypatch):
     at, calls = app
     original = Client.chat
     def chat(self, message, *, tool=None, arguments=None, conversation_id=None):
-        if tool == 'compare_loan_offers':
-            quote = advise(arguments, uuid4(), CONVERSATION)
+        if tool == 'check_eligibility':
+            quote = advise({**arguments, 'monthly_income':'0','existing_installments':'0','living_expenses':'0','emergency_buffer':'0'}, uuid4(), CONVERSATION)
             return {'status': 'completed', 'conversation_id': CONVERSATION, 'answer': quote['answer'],
                     'results': [{'tool': tool, 'data': quote}], 'missing': [], 'operation': None}
         return original(self, message, tool=tool, arguments=arguments, conversation_id=conversation_id)

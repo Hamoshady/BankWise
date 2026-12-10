@@ -18,7 +18,10 @@ def test_financial_chat_revision_and_ownership(assistant):
     api = assistant
     first = chat(api, 'عايز أحوش ٥٠ ألف في ٦ شهور')
     assert first['planner'] == 'financial_rules'
-    assert set(first['missing']) == {'monthly_income', 'monthly_expenses'}
+    assert first['status'] == 'completed' and first['missing'] == []
+    target = first['results'][0]['data']
+    assert target['target_only'] and target['monthly_target'] == '8333.34'
+    assert target['feasibility'] is None
     cid = first['conversation_id']
     result = chat(api, 'دخلي ٢٥ ألف ومصاريفي ١٩ ألف', conversation_id=cid,
                   arguments={'expense_categories': {'purchases': '8000', 'dining': '2500'},

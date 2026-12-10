@@ -36,7 +36,7 @@ def main():
     if a.command=='start':
         subprocess.run(cmd+['build'],cwd=ROOT,check=True)
         subprocess.run(cmd+['up','-d','--wait','--wait-timeout','1200'],cwd=ROOT,check=True)
-        print(f'BankWise ready: http://127.0.0.1:{a.port}/')
+        print(f'SAM-BANK ready: http://127.0.0.1:{a.port}/')
     else:
         subprocess.run(cmd+[{'stop':'stop','status':'ps','logs':'logs'}[a.command]]+(['--tail','100'] if a.command=='logs' else []),cwd=ROOT,check=True)
 

@@ -51,18 +51,12 @@ def comparison(data, submit_action, key):
 
 
 def advisor_form(submit_action):
-    from client import Client, APIError
-    try: saved=Client(st.session_state.get('token')).request('GET','/api/v1/financial-profile')['values']
-    except APIError: saved={}
     with st.form('loan_advisor'):
         kind = st.selectbox(t('نوع القرض'), list(KINDS), format_func=localized_format(KINDS.get))
         amount = st.number_input(t('مبلغ القرض · EGP'), min_value=1.0, max_value=1500000.0, value=200000.0)
         months = st.number_input(t('مدة القرض بالشهور'), min_value=1, max_value=360, value=60)
         priority = st.selectbox(t('الأولوية'), list(PRIORITIES), format_func=localized_format(PRIORITIES.get))
-        st.caption(t('راجع دخلك والتزاماتك الشهرية قبل المقارنة.'))
-        profile = {field: st.number_input(t(label + ' · EGP'), min_value=0.0, max_value=100000000.0, value=float(saved.get(field,0)), key='loan_' + field)
-                   for field, label in PROFILE_LABELS.items()}
         compare = st.form_submit_button(t('قارن العروض'), type='primary', disabled=bool(st.session_state.get('pending')))
     if compare:
-        submit_action('compare_loan_offers', {'loan_type': kind, 'amount': f'{amount:.2f}', 'months': months,
-                                            'priority': priority, **{k: f'{v:.2f}' for k, v in profile.items()}}, 'قارن عروض القروض التجريبية')
+        submit_action('check_eligibility', {'loan_type': kind, 'amount': f'{amount:.2f}', 'months': months,
+                                            'priority': priority}, 'قارن عروض القروض التجريبية')

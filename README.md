@@ -149,7 +149,18 @@ The shared snapshot includes real identity examples and runtime configuration at
 - [Backend development and tests](docs/backend_setup.md)
 - [Previous development README](docs/README_previous.md)
 
-The preceding shared version passed Linux/Docker startup checks, database snapshot comparisons, model checksum verification, seven synthetic model-packaging tests, and a clean GitHub Actions Docker build. Windows has not been directly tested. See this repository's [Actions](https://github.com/Hamoshady/BankWise/actions) for results after publication; earlier results are not a claim that a new run has completed.
+The SAM-BANK update passed **736 unit/UI/model-packaging tests** and **136 backend integration tests** across the initial and follow-up runs, including disposable PostgreSQL, financial-profile isolation, recovery and database-bound loan comparison. Local API and UI startup also passed. Windows has not been directly tested. See [Actions](https://github.com/Hamoshady/BankWise/actions) for Docker build results; local results are not a claim that a new cloud run has completed.
+
+```sh
+python -m pytest tests/unit tests/ui tests/test_team_models.py -q
+```
+
+For backend integration tests on PowerShell, with Docker running and backend test dependencies installed:
+
+```powershell
+$env:BANKWISE_TEST_POSTGRES = "1"
+python -m pytest tests/integration/backend -q
+```
 
 ## Team
 
