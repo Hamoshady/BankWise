@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from bankwise.agents.loans import advise, identify_type, PROFILE_FIELDS
 from bankwise.agents.banking import DemoBanking, installments
+from bankwise.agents.commerce import offer as promotion_offer
 from bankwise.agents import finance
 from bankwise.agents.customer_finance import stored_values, save_values, ledger_analysis, allowance, database_loan_offers
 from bankwise.agents.finance_service import context_values, run as run_finance
@@ -130,7 +131,7 @@ class AssistantWorkflow:
         row = self.session.scalar(select(AssistantConversation).where(
             AssistantConversation.id == conversation_id,
             AssistantConversation.owner_id == self.owner).with_for_update())
-        if row is None:
+        if row is None or row.state.get('kind') == 'goal_advisor':
             raise NotFound()
         return row
 
@@ -297,11 +298,8 @@ class AssistantWorkflow:
                     result = {'download_url': '/api/v1/assistant/history/statement.pdf?account_id=' + str(result['selected_account_id']), 'historical': True}
             elif selected == 'check_eligibility':
                 if not self.demo: raise ServiceUnavailable()
-                if {'amount','months'} <= values.keys():
-                    result=database_loan_offers(self.bank,self.review_key,values,conversation.id)
-                    conversation.state={**conversation.state,'loan_advice':result if 'offers' in result else None}
-                else:
-                    result=allowance(self.bank,self.review_key,values)
+                result=allowance(self.bank,self.review_key,values)
+                conversation.state={**conversation.state,'loan_advice':None}
             elif selected == 'compare_loan_offers':
                 if not self.demo:
                     raise ServiceUnavailable('banking demo is disabled')
@@ -338,6 +336,7 @@ class AssistantWorkflow:
             return {'trace': [*state['trace'], 'confirmation_gate'], 'status': 'awaiting_confirmation', 'operation': {
                 'id': str(operation.id), 'tool': operation.tool, 'arguments': operation.arguments,
                 'expires_at': operation.expires_at.isoformat(), 'demo': True,
+                **({'purchase': promotion_offer(operation.arguments['promotion_id'])} if operation.tool=='purchase_offer' else {}),
                 **({'loan_offer': self.bank.loan_quote(operation.arguments)['offer']} if operation.tool == 'create_loan_request' else {})}}
 
         def audited_specialist(agent):
@@ -403,7 +402,10 @@ class AssistantWorkflow:
                 translated=english_answer(item['data'],item['tool'])
                 if translated: item['data']={**item['data'],'answer':translated}
         conversation.state={**conversation.state,'language':body.language}
-        return self.response(conversation, result['results'])
+        response = self.response(conversation, result['results'])
+        conversation.state = {**conversation.state, 'messages': [*old.get('messages', []),
+            {'role': 'user', 'text': body.message}, {'role': 'assistant', 'response': response}]}
+        return response
 
     @staticmethod
     def response(conversation, results=None):

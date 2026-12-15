@@ -22,7 +22,8 @@ def comparison(data, submit_action, key):
     rows = [{'البنك': o['bank'], 'العرض': o['policy_id'], 'الفائدة السنوية %': float(o['annual_rate']) * 100,
              'القسط الشهري': o['monthly_payment'], 'إجمالي الفائدة': o['total_interest'],
              'الرسوم المقدمة': o['upfront_fee'], 'إجمالي السداد': o['total_repayment'],
-             'مطابق مبدئيًا': 'نعم' if o['eligible'] else 'لا', 'أسباب الاستبعاد': '؛ '.join(o['reasons'])}
+             'مطابق مبدئيًا': 'نعم' if o['eligible'] else 'لا', 'سبب القبول المبدئي / الرفض': '؛ '.join(o['reasons']) if not o['eligible'] else 'الدخل والمبلغ والمدة والقسط ضمن الشروط' + ('؛ السن والحساب والرصيد المتاح مطابقون' if data.get('database_bound') else ''),
+             'حدود المبلغ': f"{o['min_amount']} – {o['max_amount']}", 'حدود الشهور': f"{o['min_months']} – {o['max_months']}"}
             for o in data['offers']]
     st.dataframe(t(rows), hide_index=True, use_container_width=True)
     rec = data.get('recommendation')

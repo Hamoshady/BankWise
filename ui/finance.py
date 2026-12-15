@@ -32,8 +32,8 @@ def render(data):
         st.caption(t('مصروفات غير موزعة على التصنيفات: ' + summary['unclassified_expenses'] + ' EGP'))
 
 
-def page(api, attempt, results_view):
-    st.title(t('مساعد التخطيط المالي والادخار'))
+def calculator_page(api, attempt, results_view):
+    st.title(t('المستشار المالي'))
     st.caption(t('اكتب هدفك في المساعد الذكي أو استخدم النموذج. الحسابات بالجنيه، ولا يتم حجز أو تحويل فلوس.'))
     st.info(t('أدخل الدخل والمصروفات الشهرية المعتادة. الإيداعات والتحويلات في حسابك لا تحدد وحدها دخلك أو مشترياتك.'))
     mode = st.selectbox(t('الخدمة'), list(TOOLS), format_func=localized_format(TOOLS.get), key='finance_mode')
@@ -44,8 +44,34 @@ def page(api, attempt, results_view):
     from customer_profile import form
     form(api,attempt)
     saved_response=attempt(lambda:api().request('GET','/api/v1/financial-profile'))
-    saved=(saved_response or {}).get('values',{})
+    saved=(saved_response or {}).get('declared_values') or (saved_response or {}).get('values',{})
+    health=(saved_response or {}).get('health',{})
+    if health.get('monthly_surplus') is not None:
+        st.subheader(t('تقييم ميزانيتك المحفوظة'))
+        st.caption(t('التقييم مبني على ميزانيتك المصرح بها؛ احتياطي الطوارئ هدف استرشادي يعادل 3 شهور من المصروفات.'))
+        st.write(t('الفائض الشهري: ') + health['monthly_surplus'] + ' EGP')
+        st.write(t('هدف احتياطي الطوارئ: ') + health['emergency_target'] + ' EGP')
+        if health.get('emergency_gap') is not None:
+            st.write(t('المتبقي لاحتياطي الطوارئ: ') + health['emergency_gap'] + ' EGP')
+        if health.get('emergency_months') is not None:
+            st.caption(t('شهور تغطية الطوارئ عند تخصيص كل الفائض: ') + health['emergency_months'])
+        if health.get('installment_ratio') is not None:
+            st.write(t('نسبة الأقساط إلى الدخل: ') + health['installment_ratio'] + '%')
+        if health.get('status') == 'deficit':
+            st.warning(t('المصروفات تتجاوز الدخل؛ راجع الإنفاق الاختياري قبل الالتزام بهدف جديد.'))
     saved_profile=saved
+    with st.form('advisor_profile'):
+        st.caption(t('احفظ ميزانيتك لتظهر عند العودة. احتياطي الطوارئ مبلغ مخصص فعلًا وليس رصيد الحساب.'))
+        declared = {}
+        for field, label in [('monthly_income','الدخل الشهري'), ('monthly_expenses',LABELS['monthly_expenses']), ('existing_installments','الأقساط الشهرية'), ('emergency_buffer','احتياطي الطوارئ المخصص')]:
+            declared[field] = f"{st.number_input(t(label), min_value=0.0, max_value=100000000.0, value=float(saved.get(field,0)), key='advisor_'+field):.2f}"
+        if st.form_submit_button(t('حفظ الميزانية')):
+            result=attempt(lambda:api().request('PUT','/api/v1/financial-profile',payload=declared))
+            if result:
+                for key in list(st.session_state):
+                    if key.startswith('finance_category_') or key in {'finance_income','finance_expenses'}:
+                        del st.session_state[key]
+                st.rerun()
     with st.form('finance_form'):
         income = st.number_input(t('الدخل الشهري'), min_value=0.0, max_value=100000000.0, value=float(saved.get('monthly_income',0)), key='finance_income')
         expenses = st.number_input(t(LABELS['monthly_expenses']), min_value=0.0, max_value=100000000.0, value=float(saved.get('monthly_expenses',0)), key='finance_expenses')
@@ -86,3 +112,8 @@ def page(api, attempt, results_view):
         results_view(response, context='finance_page')
         st.caption(t('معرّف المحادثة لمراجعة الهدف أو استكماله في المساعد الذكي:'))
         st.code(response['conversation_id'], language=None)
+
+
+def page(api, attempt, results_view):
+    from financial_advisor import page as advisor_page
+    advisor_page(api, attempt)

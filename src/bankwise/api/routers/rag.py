@@ -103,6 +103,12 @@ def source_metadata(source):
     return {key: data[key] for key in ('url', 'locator', 'reviewed_at') if key in data}
 
 
+@router.get('/project-policies')
+def project_policy_catalog(principal=Depends(read_principal)):
+    from bankwise.rag.project_policies import catalog
+    return catalog()
+
+
 @router.get('/catalog')
 def catalog(principal=Depends(read_principal)):
     path = Path('configs/cib_sources.json')
@@ -116,6 +122,13 @@ def shared_library_only(principal) -> bool:
 
 @router.post('/query', response_model=AnswerResult)
 def query(body: QueryInput, request: Request, principal=Depends(read_principal), session=Depends(get_session), security=Depends(get_security)):
+    from bankwise.rag.project_policies import answer as project_answer
+    # Private knowledge users retain their document search scope.
+    if shared_library_only(principal) and request.app.state.banking_demo:
+        policy = project_answer(body.query)
+        if policy:
+            security.record_access('rag.query', principal.subject_id)
+            return AnswerResult(**policy)
     try:
         store = PostgresVectorStore(session, principal.subject_id, shared_only=shared_library_only(principal))
         semantic = request.app.state.semantic

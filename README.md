@@ -173,3 +173,57 @@ python -m pytest tests/integration/backend -q
 | Aya | [@aya205-elghon](https://github.com/aya205-elghon) |
 
 Collaborator invitations are managed separately from this credits list; listing a member here does not itself grant repository access.
+
+### Financial advisor / المستشار المالي
+
+The advisor page is a persisted, goal-first Arabic conversation rather than a budget
+form. It asks about the desired car or helps explore connected manufacturer sources,
+then collects the deadline, income/spending, monthly saving, explicit allocation of
+existing cash, risk preference and liquidity needs. Existing declared budgets and
+complete classified-ledger evidence can prefill the conversation. Account balances
+come only from the owner's open accounts, in EGP; numbers typed as account balances
+never override the ledger. Registered emergency reserves remain outside the plan.
+
+`POST /api/v1/financial-profile/advisor/chat` and
+`GET /api/v1/financial-profile/advisor/latest` persist/reload owner-scoped dialogue
+in `AssistantConversation`. Authentication, customer verification and ownership
+checks precede access; updates lock existing conversation rows. No new migration is
+required. Starting a new goal preserves prior conversations in the database. The
+existing profile and planning APIs remain available, including their tests.
+
+Market lookup currently covers **Nissan Sunny, Nissan Sentra and Chery Arrizo 5**,
+using fixed manufacturer URLs. It returns published starting prices, the source URL,
+retrieval date and the manufacturer's update date where available. This is not a
+search of the entire Egyptian market. A blocked page, absent price or invalid data
+produces an unavailable result, never a guessed price. The customer selects a quote
+or can supply an explicitly approximate target. Registration, insurance, maintenance
+and future changes in car prices are excluded from the base goal.
+
+CIB product comparisons use the research sources in `configs/advisor_products.json`.
+CIB is an external evidence source, **not the issuer of this educational app's demo
+accounts**. CD tables are checked directly; if access is blocked, a clearly dated
+reviewed snapshot is displayed. After seven days without verification, numeric
+return scenarios are disabled. Changed/unrecognized live tables also disable them.
+Only a verified fixed CD held to maturity can contribute an illustrative gross
+return on the initially allocated principal. Monthly contributions earn no assumed
+return, there is no reinvestment/rollover assumption, variable rates are not projected
+as guaranteed, and products exceeding the goal horizon are excluded. The Savers
+account has no client-specific rate assumed. Osoul is shown as unavailable according
+to its reviewed subscription notice. No purchase, transfer or investment is executed.
+
+Primary sources:
+- [Nissan Sunny](https://en.nissan.com.eg/vehicles/new/sunny.html)
+- [Nissan Sentra](https://en.nissan.com.eg/vehicles/new/sentra.html)
+- [Chery Arrizo 5](https://www.chery-eg.com/en/car/arrizo-5)
+- [CIB CDs](https://www.cibeg.com/en/personal/accounts-and-deposits/deposits/highest-cd)
+- [CIB Savers](https://www.cibeg.com/en/personal/accounts-and-deposits/saving-accounts/savers)
+- [CIB Osoul](https://www.cibeg.com/en/personal/funds/osoul)
+
+Run the focused unit/UI tests with `python -m pytest tests/unit/test_goal_advisor.py
+ tests/unit/test_finance.py tests/ui/test_goal_advisor_ui.py tests/ui/test_finance_ui.py`.
+Run database/API tests with `BANKWISE_TEST_POSTGRES=1 python -m pytest
+ tests/integration/backend/test_goal_advisor_api.py tests/integration/backend/test_finance_api.py`;
+these create and remove an isolated PostgreSQL test container.
+
+After source changes, refresh the local running images using
+`python3 scripts/local_api.py up` and `python3 scripts/local_ui.py up`.

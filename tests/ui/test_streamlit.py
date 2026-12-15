@@ -29,6 +29,16 @@ def app(monkeypatch):
     token = 'header.' + claims + '.signature'
     def request(self, method, path, **kwargs):
         calls.append((method, path, kwargs))
+        if path.endswith('/project-policies'):
+            from bankwise.rag.project_policies import catalog
+            return catalog()
+        if path.endswith('/cards'):
+            if method=='POST':
+                return {'id':OPERATION,'number':'9910123456789012','kind':kwargs['payload']['kind'],'account_id':ACCOUNT,'credit_limit':'25000.00'}
+            return {'cards':[{'id':'default','number':'9900100100000001','kind':'debit','account_id':ACCOUNT,'credit_limit':'0.00'}],'credit_limits':[5000,10000,25000,50000]}
+        if path.endswith('/offers'):
+            from bankwise.agents.commerce import OFFERS,offer
+            return {'offers':[offer(key) for key in OFFERS]}
         if path.endswith('/financial-profile'):
             return {'values':{},'cashflow':{}}
         if path.endswith('/identity/status'):
@@ -61,6 +71,10 @@ def app(monkeypatch):
         calls.append(('chat', tool, arguments))
         if tool is None:
             return {'status':'completed','conversation_id':CONVERSATION,'planner':'local_llm','trace':['security','supervisor','info'],'results':[], 'missing':[]}
+        if tool == 'search_knowledge_base':
+            from bankwise.rag.project_policies import answer
+            data = answer(message) or {'answer': 'معلومة', 'citations': []}
+            return {'status':'completed', 'conversation_id':CONVERSATION, 'missing':[], 'answer':data['answer'], 'results':[{'tool':tool, 'data':data}]}
         if tool == 'get_statement':
             return {'results': [{'data': {'accounts': [{'id': ACCOUNT, 'account_number': ACCOUNT_NUMBER, 'balance': '10000.00', 'status': 'open'}], 'transactions': []}}]}
         return {'status': 'awaiting_confirmation', 'conversation_id': CONVERSATION, 'missing': [],
@@ -262,6 +276,13 @@ def test_pending_customer_sees_status_then_live_activation(app, monkeypatch):
     original=Client.request
     current={'verified':False,'review':{'id':'request-1','status':'pending','reason':None}}
     def request(self,method,path,**kwargs):
+        if path.endswith('/cards'):
+            if method=='POST':
+                return {'id':OPERATION,'number':'9910123456789012','kind':kwargs['payload']['kind'],'account_id':ACCOUNT,'credit_limit':'25000.00'}
+            return {'cards':[{'id':'default','number':'9900100100000001','kind':'debit','account_id':ACCOUNT,'credit_limit':'0.00'}],'credit_limits':[5000,10000,25000,50000]}
+        if path.endswith('/offers'):
+            from bankwise.agents.commerce import OFFERS,offer
+            return {'offers':[offer(key) for key in OFFERS]}
         if path.endswith('/financial-profile'):
             return {'values':{},'cashflow':{}}
         if path.endswith('/identity/status'): return current.copy()

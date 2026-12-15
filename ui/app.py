@@ -12,10 +12,11 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent))
 from client import APIError, Client
-from loans import advisor_form, comparison, KINDS, PRIORITIES, PROFILE_LABELS
+from loans import comparison, KINDS, PRIORITIES, PROFILE_LABELS
 import finance as finance_ui
 from i18n import t, language, localized_format
 import customer_profile as profile_ui
+import commerce as commerce_ui
 
 st.set_page_config(page_title='SAM-BANK | مساحة العميل', page_icon='◈', layout='wide', initial_sidebar_state='collapsed')
 st.markdown(t('<style>' + Path(__file__).with_name('style.css').read_text() + '</style>'), unsafe_allow_html=True)
@@ -26,16 +27,28 @@ with _lang_col:
 _is_ar = language() == 'ar'
 _dir = 'rtl' if _is_ar else 'ltr'
 _align = 'right' if _is_ar else 'left'
-_flex_dir = 'row-reverse' if _is_ar else 'row'
+_flex_dir = 'row'
 _expand_pos = 'right:1rem!important;left:auto!important;' if _is_ar else 'left:1rem!important;right:auto!important;'
-st.markdown(f'<style>[data-testid=stAppViewContainer]{{flex-direction:{_flex_dir}!important;}}[data-testid=stMain]{{flex:1 1 auto!important;min-width:0!important;}}[data-testid=stMainBlockContainer],[data-testid=stSidebar],[data-testid=stSidebar] [data-testid=stMarkdownContainer],[data-testid=stChatInput] textarea,[data-testid=stDataFrame],[data-testid=stAlert]{{direction:{_dir};}}[data-testid=stSidebar][aria-expanded=true]{{width:260px!important;min-width:260px!important;max-width:260px!important;}}[data-testid=stExpandSidebarButton]{{position:fixed!important;top:0.75rem!important;{_expand_pos}z-index:9999!important;}}[data-testid=stTextInput] input,[data-testid=stNumberInput] input,[data-testid=stTextArea] textarea{{text-align:{_align};}}.eyebrow{{direction:ltr;text-align:{_align};}}</style>',unsafe_allow_html=True)
-with st.expander(t('عن التطبيق')):
-    st.caption(t('SAM-BANK مشروع تعليمي يحاكي الخدمات المصرفية، ولا يتعامل بأموال حقيقية. عروض القروض افتراضية، وفي التشغيل المحلي تظهر أكواد التحقق داخل التطبيق بدل إرسال SMS.'))
-PAGES = ['نظرة عامة', 'المساعد الذكي', 'التحويلات', 'القروض', 'إدارة الحسابات', 'المعرفة والسياسات', 'سجل العمليات', 'التخطيط والادخار']
+st.markdown(f'<style>[data-testid=stAppViewContainer]{{flex-direction:{_flex_dir}!important;}}[data-testid=stMain]{{flex:1 1 auto!important;min-width:0!important;}}[data-testid=stMainBlockContainer],[data-testid=stSidebar],[data-testid=stSidebar] [data-testid=stMarkdownContainer],[data-testid=stChatInput] textarea,[data-testid=stDataFrame],[data-testid=stAlert]{{direction:{_dir};}}[data-testid=stSidebar]:is([aria-expanded=true],[data-collapsed=false]){{width:260px!important;min-width:260px!important;max-width:260px!important;}}[data-testid=stExpandSidebarButton]{{position:fixed!important;top:0.75rem!important;{_expand_pos}z-index:9999!important;}}[data-testid=stTextInput] input,[data-testid=stNumberInput] input,[data-testid=stTextArea] textarea{{text-align:{_align};}}.eyebrow{{direction:ltr;text-align:{_align};}}</style>',unsafe_allow_html=True)
+
+# Anchor the drawer explicitly: reversing the flex row breaks Streamlit's left-collapse offset.
+_side = 'right' if _is_ar else 'left'
+_other = 'left' if _is_ar else 'right'
+st.markdown(f"""<style>
+[data-testid=stSidebar] {{position:fixed!important;top:0;bottom:0;{_side}:0!important;{_other}:auto!important;margin:0!important;transform:none!important;z-index:999;}}
+[data-testid=stSidebar]:is([aria-expanded=false],[data-collapsed=true]) {{width:0!important;min-width:0!important;max-width:0!important;visibility:hidden!important;overflow:hidden!important;box-shadow:none!important;}}
+[data-testid=stSidebar]:is([aria-expanded=true],[data-collapsed=false]) {{visibility:visible!important;width:260px!important;min-width:260px!important;max-width:260px!important;}}
+@media(min-width:769px) {{
+[data-testid=stAppViewContainer]:has([data-testid=stSidebar]:is([aria-expanded=true],[data-collapsed=false])) [data-testid=stMain] {{margin-{_side}:260px!important;}}
+}}
+</style>""",unsafe_allow_html=True)
+
+PAGES = ['نظرة عامة', 'المساعد الذكي', 'التحويلات', 'القروض', 'إدارة الحسابات', 'المعرفة والسياسات', 'سجل العمليات', 'المستشار المالي']
 LABELS = {'account_id': 'الحساب المصدر', 'beneficiary_id': 'حساب المستفيد', 'amount': 'المبلغ بالجنيه', 'months': 'مدة السداد بالشهور', 'annual_rate': 'الفائدة السنوية %'}
 LABELS.update({**PROFILE_LABELS, 'loan_type': 'نوع القرض', 'priority': 'الأولوية', 'quote_id': 'معرّف المقارنة', 'quote_version': 'نسخة المقارنة', 'offer_id': 'العرض المختار'})
 LABELS.update(finance_ui.LABELS)
-TOOLS = {'execute_transfer': 'تحويل مالي', 'open_account': 'فتح حساب', 'close_account': 'إغلاق حساب', 'create_loan_request': 'طلب قرض'}
+LABELS['promotion_id']='العرض'
+TOOLS = {'purchase_offer':'شراء عرض بالقسط', 'execute_transfer': 'تحويل مالي', 'open_account': 'فتح حساب', 'close_account': 'إغلاق حساب', 'create_loan_request': 'طلب قرض'}
 
 
 def brand():
@@ -238,12 +251,12 @@ def transactions(data):
                    'نوع الحركة': 'إيداع تجريبي' if row.get('kind') == 'demo_deposit' else directions.get(row['direction'], row['direction']),
                    'المبلغ · EGP': money(row['amount']), 'رقم المعاملة': row.get('reference', 'حدّث البيانات')} for row in rows]),
                  use_container_width=True, hide_index=True)
-    st.caption(t('آخر 100 معاملة في حسابك.'))
+    st.caption(t('آخر معاملات حسابك.'))
 
 
 def results_view(response, *, context="result"):
     if response.get('trace'):
-        labels = {'security':'التحقق', 'supervisor':'المشرف', 'info':'المعلومات', 'finance':'التخطيط والادخار', 'loan':'القروض والمعرفة', 'transfer':'التحويل', 'account':'الحسابات', 'confirmation_gate':'بوابة التأكيد', 'final_response':'الإجابة', 'audit_log':'السجل', 'checkpointed_state':'حفظ الحالة'}
+        labels = {'security':'التحقق', 'supervisor':'المشرف', 'info':'المعلومات', 'finance':'المستشار المالي', 'loan':'القروض والمعرفة', 'transfer':'التحويل', 'account':'الحسابات', 'confirmation_gate':'بوابة التأكيد', 'final_response':'الإجابة', 'audit_log':'السجل', 'checkpointed_state':'حفظ الحالة'}
         with st.expander(t('كيف عالج المساعد طلبك؟')):
             st.caption(t('فهم الطلب بالموديل المحلي' if response.get('planner') == 'local_llm' else 'فهم طلب التخطيط المالي بالعربي والمصري' if response.get('planner') == 'financial_rules' else 'طلب مباشر من نموذج الخدمة'))
             if response.get('model'): st.caption(t(response['model']))
@@ -266,7 +279,7 @@ def results_view(response, *, context="result"):
                 with st.expander(t(f"المصدر {index} · {source['source']}")):
                     st.write(t(source['excerpt']))
                     if source.get('url'):
-                        st.link_button('المصدر الرسمي لدى CIB ↗', source['url'])
+                        st.link_button(t('المصدر الرسمي ↗'), source['url'])
                         st.caption(t(str(source.get('locator', '')) + ' · مراجعة: ' + str(source.get('reviewed_at', ''))))
         elif data.get('historical') and 'transactions' in data:
             historical_result(data)
@@ -289,9 +302,11 @@ def results_view(response, *, context="result"):
                 a, b = st.columns(2)
                 a.metric(t('أقصى قسط شهري تقديري'), money(data['max_installment']) + ' EGP')
                 b.metric(t('أقصى مبلغ تمويل تقديري'), money(data['max_affordable_amount']) + ' EGP')
+            if data.get('monthly_payment'):
+                st.metric(t('القسط الشهري التقديري'), money(data['monthly_payment']) + ' EGP')
             if data.get('checks'):
                 st.dataframe(
-                    t([{'الحالة': '✅ مطابق' if check.get('ok') else '❌ غير مطابق', 'الشرط': str(check.get('message', ''))} for check in data['checks']]),
+                    t([{'الحالة': '⏳ بيانات ناقصة' if check.get('ok') is None else ('✅ مطابق' if check['ok'] else '❌ غير مطابق'), 'السبب / الشرط': str(check.get('message', '')), 'المطلوب': {'verified': 'موثقة', 'open account': 'حساب مفتوح', 'none': 'لا يوجد'}.get(str(check.get('required', '')), str(check.get('required', ''))), 'بياناتك': {'verified': 'موثقة', 'unverified': 'غير موثقة', 'open': 'مفتوح', 'none': 'لا يوجد', 'pending': 'قيد المراجعة'}.get(str(check.get('actual', '')), str(check.get('actual', '')))} for check in data['checks']]),
                     hide_index=True,
                     use_container_width=True,
                 )
@@ -341,6 +356,9 @@ def confirmation():
                                for ref in (a['id'], a.get('account_number', a['id']))})
                 value = labels.get(str(value), 'حساب ' + str(value) if len(str(value)) == 12 else 'حساب محفوظ')
             st.write(t(f"**{LABELS.get(key, key)}:** {value}"))
+        if operation.get('purchase'):
+            offer=operation['purchase']
+            st.info(t(f"{offer['title']} — خصم الآن {offer['charge_now']} جنيه للقسط الأول فقط. باقي {offer['remaining']} جنيه على {offer['months']-1} قسطًا."))
         if operation.get('loan_offer'):
             offer = operation['loan_offer']
             st.info(t(f"{offer['bank']} · {offer['policy_id']} — {offer['amount']} جنيه على {offer['months']} شهر"))
@@ -372,7 +390,7 @@ def confirmation():
                         st.error(t(f"الكود غير صحيح. باقي {result['attempts_remaining']} محاولة."))
                     else:
                         S.receipt = result
-                        for key in ('pending', 'demo_code', 'statement', 'pdf', 'last_result'):
+                        for key in ('pending', 'demo_code', 'statement', 'pdf', 'last_result', 'selected_promotion'):
                             S.pop(key, None)
                         if S.get('conversation') == S.get('pending_conversation'):
                             S.pop('conversation', None)
@@ -429,6 +447,7 @@ def dashboard():
         st.markdown(t(f'<div class="balance"><small>إجمالي الرصيد المتاح</small><div class="amount">{money(total)} <span style="font-size:15px">EGP</span></div><small>من {len(data["accounts"])} حساب</small></div>'), unsafe_allow_html=True)
     b.metric(t('الحسابات المفتوحة'), sum(a['status'] == 'open' for a in data['accounts']))
     c.metric(t('المعاملات المعروضة'), len(data['transactions']))
+    commerce_ui.render(api,attempt,submit_action,data['accounts'],S.username)
     st.markdown(t('### تحب تبدأ بإيه؟'))
     a, b, c = st.columns(3)
     a.button(t('↗  تحويل جديد'), use_container_width=True, on_click=go, args=(PAGES[2],))
@@ -451,16 +470,33 @@ def dashboard():
 
 
 def chat_page():
+    if S.get('policy_question') and not S.get('pending'):
+        question = S.pop('policy_question')
+        S.pop('conversation', None)
+        S.pop('missing', None)
+        S.history = []
+        send_chat(question, tool='search_knowledge_base')
     profile_ui.form(api,attempt)
-    heading('مساعدك البنكي', 'اسأل بالعربي. الإجابات من السياسات بتظهر معاها المصادر.', 'YOUR BANKING COPILOT')
+    heading('مساعدك البنكي', 'اسأل بالعربي، واحصل على إجابات موثوقة مدعومة بالمصادر والسياسات الرسمية.', 'YOUR BANKING COPILOT')
     if S.get('chat_dataset') == 'berka':
         S.history = []
         S.pop('conversation', None)
         S.pop('missing', None)
     S.chat_dataset = 'demo'
     S.setdefault('history', [])
+    from chat_history import history_picker
+    saved = history_picker(api, attempt, '/api/v1/assistant/recent-conversations', 'assistant',
+                           '/api/v1/assistant/conversations/', disabled=bool(S.get('pending')))
+    if saved:
+        S.conversation = saved['conversation_id']
+        S.history = saved.get('messages') or [{'role': 'assistant', 'response': saved}]
+        S.missing = saved.get('missing', [])
+        S.pending = saved.get('operation')
+        S.pending_conversation = S.conversation
+        S.pop('demo_code', None)
+        st.rerun()
     a, b = st.columns([4, 1])
-    a.caption(t('المساعد يفهم طلبك بالعربي، ويطلب أي تفاصيل ناقصة.'))
+    
     if b.button(t('محادثة جديدة'), disabled=bool(S.get('pending'))):
         S.history = []
         S.pop('conversation', None)
@@ -509,15 +545,11 @@ def chat_page():
     message = st.chat_input(t('اكتب سؤالك هنا…'), disabled=bool(S.get('pending')), max_chars=1000)
     if message:
         send_chat(message)
-    if S.get('conversation'):
-        with st.expander(t('استكمال المحادثة لاحقًا')):
-            st.caption(t('احتفظ بالمعرّف لو هتعيد فتح المتصفح. تاريخ الرسائل المعروض محفوظ في الجلسة الحالية فقط.'))
-            st.code(S.conversation, language=None)
 
 
-def send_chat(message, arguments=None):
+def send_chat(message, arguments=None, tool=None):
     with st.spinner(t('المساعد بيراجع طلبك…')):
-        response = attempt(lambda: api().chat(message, arguments=arguments, conversation_id=S.get('conversation')))
+        response = attempt(lambda: api().chat(message, tool=tool, arguments=arguments, conversation_id=S.get('conversation')))
     if response:
         S.setdefault('history', []).extend([{'role': 'user', 'text': message}, {'role': 'assistant', 'response': response}])
         S.conversation = response['conversation_id']
@@ -545,11 +577,28 @@ def transfer_page():
             submit_action('execute_transfer', {'account_id': source, 'beneficiary_id': destination, 'amount': f'{amount:.2f}'}, 'تجهيز تحويل تجريبي')
 
 
+def collateral_form():
+    labels = {'car': 'سيارة', 'home': 'منزل', 'job': 'وظيفة'}
+    documents = {'car': 'ارفع عقد السيارة بصيغة PDF', 'home': 'ارفع عقد المنزل بصيغة PDF',
+                 'job': 'ارفع مفردات مرتب بختم النسر بصيغة PDF'}
+    kind = st.selectbox(t('ضمان القرض'), list(labels), format_func=lambda value: t(labels[value]),
+                        index=None, placeholder=t('اختار نوع الضمان'), key='loan_collateral_kind')
+    if kind:
+        document = st.file_uploader(t(documents[kind]), type=['pdf'], key='collateral_pdf_' + kind)
+        st.caption(t('ملف PDF بحد أقصى 5 ميجابايت. المستند يحتاج مراجعة.'))
+        if st.button(t('حفظ مستند الضمان'), key='save_collateral', disabled=document is None):
+            if document.size > 5 * 1024 * 1024:
+                st.error(t('حجم الملف أكبر من الحد المسموح.'))
+            else:
+                saved = attempt(lambda: api().request('PUT', '/api/v1/financial-profile/loan-collateral/' + kind,
+                    files={'document': (document.name, document.getvalue(), document.type)}))
+                if saved:
+                    st.success(t('تم حفظ مستند الضمان بحسابك، بانتظار المراجعة.'))
+
+
 def loans_page():
-    heading('مستشار القروض', 'قارن العروض واختار المناسب قبل تأكيد OTP.', 'SMART LOAN ADVISOR')
-    first, second, third = st.tabs([t('مقارنة البنوك والتوصية'), t('حاسبة مستقلة'), t('سماحيتي بالقرض')])
-    with first:
-        advisor_form(submit_action)
+    heading('سماحيتي بالقرض', 'راجع شروط القرض وسبب مطابقة أو عدم مطابقة كل شرط.', 'LOAN ELIGIBILITY')
+    third, second = st.tabs([t('سماحيتي بالقرض'), t('حاسبة مستقلة')])
     with second:
         with st.form('calculator'):
             principal = st.number_input(t('مبلغ التمويل · EGP'), min_value=1.0, max_value=1500000.0, value=50000.0)
@@ -559,16 +608,17 @@ def loans_page():
         if calculate:
             submit_action('calc_installments', {'amount': f'{principal:.2f}', 'months': months, 'annual_rate': str(rate)}, 'حساب القسط')
     with third:
-        st.info(t('تقدير سماحيتي بالقرض يعتمد على بياناتك المالية المحفوظة وتاريخ الميلاد المراجع في الهوية.'))
+        st.info(t('تقدير سماحيتي بالقرض يعتمد تلقائيًا على المعاملات المصنفة والقروض المسجلة وتاريخ الميلاد المراجع في الهوية.'))
+        collateral_form()
+       
         with st.form('loan_allowance_form'):
-            e_kind = st.selectbox(t('نوع القرض'),list(KINDS),format_func=lambda key:t(KINDS[key]),key='allowance_kind')
             c1, c2 = st.columns(2)
             e_amount = c1.number_input(t('المبلغ المطلوب · EGP'), min_value=10000.0, max_value=1500000.0, value=20000.0, step=1000.0, key='allowance_amount')
-            e_months = c2.number_input(t('مدة السداد بالشهور'), min_value=12, max_value=240, value=12, key='allowance_months')
+            e_months = c2.number_input(t('مدة السداد بالشهور'), min_value=1, max_value=360, value=12, key='allowance_months')
             check = st.form_submit_button(t('سماحيتي بالقرض'), type='primary', disabled=bool(S.get('pending')))
         if check:
             with st.spinner(t('جاري فحص الطلب…')):
-                response = attempt(lambda: api().chat('سماحيتي بالقرض', tool='check_eligibility', arguments={'amount': f'{e_amount:.2f}', 'months': int(e_months), 'loan_type':e_kind}))
+                response = attempt(lambda: api().chat('سماحيتي بالقرض', tool='check_eligibility', arguments={'amount': f'{e_amount:.2f}', 'months': int(e_months)}))
             if response:
                 if response.get('status') == 'needs_input':
                     S.conversation = response['conversation_id']
@@ -576,6 +626,8 @@ def loans_page():
                     S.navigate_to = 'المساعد الذكي'
                     st.rerun()
                 S.loan_allowance_result = response
+        if any('offers' in item.get('data', {}) for item in S.get('loan_allowance_result', {}).get('results', [])):
+            S.pop('loan_allowance_result', None)
         if S.get('loan_allowance_result'):
             with st.container(border=True):
                 results_view(S.loan_allowance_result, context='loan_allowance')
@@ -607,12 +659,23 @@ def accounts_page():
 
 def knowledge_page():
     heading('المعرفة والسياسات', 'إجابات مرتبطة بمصادر مكتبة المشروع، بدون أرقام أو شروط مخترعة.')
-    st.caption(t('مكتبة CIB: ملخصات عربية مراجعة لمصادر رسمية. تاريخ المراجعة 15 نوفمبر 2026. لا تمثل عقودًا كاملة أو اتصالًا بالبنك.'))
+    policies = attempt(lambda: api().request('GET', '/api/v1/rag/project-policies'))
+    if policies:
+        st.caption(policies['notice'])
+        for topic in policies['topics']:
+            with st.expander(topic['title'], expanded=True):
+                st.markdown(topic['content'])
+                if st.button(t('اسأل المساعد عن التفاصيل'), key='policy_'+topic['id'],
+                             disabled=bool(S.get('pending'))):
+                    S.navigate_to = PAGES[1]
+                    S.policy_question = topic['question']
+                    st.rerun()
+    st.caption(t('المراجع الخارجية التالية منفصلة عن قواعد SAM-BANK التجريبية.'))
     with st.expander(t('المنتجات والمصادر الرسمية')):
         if st.button(t('تحميل دليل المصادر')):
             S.cib_catalog = attempt(lambda: api().request('GET', '/api/v1/rag/catalog'))
         for source in (S.get('cib_catalog') or {}).get('documents', {}).values():
-            st.link_button(source['title'], source['url'])
+            st.link_button(t(source['title']), source['url'])
             st.caption(t(source['locator'] + ' · آخر مراجعة ' + source['reviewed_at']))
     with st.form('knowledge_query'):
         question = st.text_input(t('سؤالك عن سياسات الخدمات'), placeholder=t('ما شروط قفل الحساب؟'), max_chars=1000)
@@ -753,7 +816,7 @@ else:
                     result = attempt(lambda: api().request('GET', '/api/v1/assistant/conversations/' + conversation))
                     if result:
                         S.conversation = conversation
-                        S.history = [{'role': 'assistant', 'response': result}]
+                        S.history = result.get('messages') or [{'role': 'assistant', 'response': result}]
                         S.missing = result.get('missing', [])
                         S.pending = result.get('operation')
                         S.pending_conversation = conversation
@@ -780,6 +843,9 @@ else:
             st.success(t(text))
         else:
             st.info(t(text))
+        if receipt.get('result', {}).get('charged'):
+            result=receipt['result']
+            st.info(t(f"تم شراء {result['title']}. خُصم {result['charged']} جنيه للقسط الأول، والمتبقي {result['remaining']} جنيه على {result['months_remaining']} قسطًا."))
         if receipt.get('result'):
             st.caption(t('الرقم المرجعي: ' + receipt['result'].get('reference', receipt['result'].get('account_number', 'راجع سجل العمليات')) + (' · طلب قرض قيد المراجعة' if receipt['result'].get('status') == 'pending_review' else '')))
         if st.button(t('إخفاء الإشعار')):

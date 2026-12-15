@@ -54,7 +54,7 @@ class Client:
             error = body.get('error', {}) if isinstance(body, dict) else {}
             reason = error.get('reason') if isinstance(error, dict) else None
             code = error.get('code') if isinstance(error, dict) else None
-            message = OTP_MESSAGES.get(reason) or MESSAGES.get(response.status_code, 'تعذر إتمام الطلب.')
+            message = ({'insufficient_balance':'رصيد الحساب غير كافي لدفع القسط الأول.'}.get(reason) or OTP_MESSAGES.get(reason)) or MESSAGES.get(response.status_code, 'تعذر إتمام الطلب.')
             if response.status_code == 429:
                 retry = response.headers.get('Retry-After', '')
                 message = ('طلبات متتابعة كثيرة؛ حاول بعد ' + retry + ' ثانية.') if retry.isdigit() else 'طلبات متتابعة كثيرة؛ حاول بعد قليل.'

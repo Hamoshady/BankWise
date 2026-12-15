@@ -31,22 +31,42 @@ def ledger_analysis(bank):
         rows.append({'amount':tx.amount,'direction':'in' if incoming else 'out','category':tx.category,'merchant':tx.merchant})
     # Exactly three complete calendar months; the teaching analyzer's 90-day divisor equals 3 months.
     result=advisor.analyze_cashflow(rows,90)
+    result['installments_monthly'] = money(Decimal(sum(r['amount'] for r in rows if r['direction']=='out' and r.get('category')=='installments')) / 300)
     result.update({'period_start':str(start),'period_end':str(end),'source':'user_classified_demo_ledger',
                    'unclassified_transactions':unknown,'complete':unknown==0 and len(periods)==3,
                    'demo':True,'currency':'EGP','notice':'تحليل آخر 3 شهور مكتملة. التصنيفات يحددها العميل؛ ليست إثبات دخل. التحويلات الداخلية لا تُحسب.'})
     return result
 
-def stored_values(bank):
+def automatic_values(bank, flow=None):
+    """Account-scoped evidence only; declared budgets never override ledger facts."""
     bank.require_kyc()
-    row=bank.session.get(FinancialProfile,bank.owner)
-    values=dict(row.values) if row else {}
-    flow=ledger_analysis(bank)
+    flow = flow if flow is not None else ledger_analysis(bank)
+    values = {}
     if flow['complete']:
-        values.setdefault('monthly_income',flow['income_monthly'])
-        values.setdefault('monthly_expenses',flow['spending_monthly'])
-    if 'monthly_expenses' in values and 'existing_installments' in values:
-        values.setdefault('living_expenses',money(max(Decimal(0),Decimal(values['monthly_expenses'])-Decimal(values['existing_installments']))))
+        values.update(monthly_income=flow['income_monthly'], monthly_expenses=flow['spending_monthly'])
+    loans = bank.session.scalars(select(DemoLoan).where(DemoLoan.owner_id == bank.owner)).all()
+    payments = []
+    known = True
+    for loan in loans:
+        if loan.status in {'pending_review', 'rejected', 'cancelled', 'closed', 'paid', 'paid_off'}:
+            continue
+        if loan.status not in {'active', 'approved', 'disbursed'}:
+            known = False
+            continue
+        try:
+            payment = Decimal(str(loan.details['monthly_payment']))
+            if not payment.is_finite() or payment < 0:
+                raise ValueError()
+            payments.append(payment)
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            known = False
+    if known:
+        values['existing_installments'] = money(sum(payments, Decimal(0)))
     return values
+
+
+def stored_values(bank):
+    return automatic_values(bank)
 
 def save_values(bank, values):
     subset={k:v for k,v in values.items() if k in FIELDS}
@@ -62,17 +82,23 @@ def save_values(bank, values):
     row.values=merged
     bank.session.flush()
 
+def missing_checks(missing):
+    labels = {'monthly_income': 'الدخل الشهري', 'monthly_expenses': 'المصروفات الشهرية',
+              'existing_installments': 'الأقساط الحالية', 'living_expenses': 'مصاريف المعيشة',
+              'emergency_buffer': 'احتياطي الطوارئ', 'birth_date': 'تاريخ الميلاد المراجع'}
+    return [{'code': field, 'ok': None, 'required': labels.get(field, field),
+             'actual': 'غير متاح', 'message': 'استكمال ' + labels.get(field, field)} for field in missing]
+
+
 def allowance(bank, review_key, values):
     """Mazen's allowance scenario, with missing-data and budget checks added."""
     import json
     from cryptography.fernet import Fernet
     from datetime import date
     bank.require_kyc()
-    profile={**stored_values(bank),**{k:v for k,v in values.items() if k in FIELDS}}
     flow=ledger_analysis(bank)
+    profile=automatic_values(bank, flow)
     missing=[k for k in ('monthly_income','monthly_expenses','existing_installments') if k not in profile]
-    if not missing and Decimal(profile['monthly_expenses']) < Decimal(profile['existing_installments']):
-        missing.append('monthly_expenses')
     birth=None
     app=bank.session.scalar(select(OnboardingApplication).where(OnboardingApplication.user_id==bank.owner,OnboardingApplication.status=='active'))
     if app and app.encrypted_data and review_key:
@@ -81,7 +107,22 @@ def allowance(bank, review_key, values):
         if raw: birth=date.fromisoformat(raw)
     if birth is None:missing.append('birth_date')
     if missing:
-        return {'decision':'needs_data','can_apply':False,'missing':missing,'demo':True,'answer':'لا توجد بيانات كافية لتقدير سماحيتي بالقرض. حدّث ملفك المالي وأكمل مراجعة الهوية.','cashflow':flow}
+        accounts=bank.session.scalars(select(DemoAccount).where(DemoAccount.owner_id==bank.owner)).all()
+        pending=bank.session.scalar(select(DemoLoan.id).where(DemoLoan.owner_id==bank.owner,DemoLoan.status=='pending_review').limit(1))
+        partial=advisor.assess_loan(birth_date=birth, cashflow=flow,
+            existing_installments=int(Decimal(profile.get('existing_installments', 0))*100),
+            has_open_account=any(a.status=='open' for a in accounts), kyc_verified=bank.verified(),
+            has_pending_loan=bool(pending), amount=values.get('amount'), months=values.get('months'), today=today())
+        # Keep known identity/product checks, but never treat missing financial evidence as zero.
+        unknown_codes={'debt_to_income'}
+        if 'monthly_income' in missing:
+            unknown_codes.add('monthly_income')
+        checks=[c for c in partial['checks'] if c['code'] not in unknown_codes]
+        checks+=missing_checks(missing)
+        return {'decision':'needs_data','can_apply':False,'checks':checks,'missing':missing,'demo':True,
+                'source':'classified_ledger_and_loan_records',
+                'answer':'المعاملات المصنفة لآخر 3 شهور مكتملة أو بعض سجلات القروض والهوية غير كافية. الشروط المعروفة موضحة في الجدول؛ لا يلزم إدخال ميزانية يدويًا.',
+                'cashflow':flow}
     flow={**flow,'income_monthly_minor':int(Decimal(profile['monthly_income'])*100),
           'spending_monthly_minor':int(Decimal(profile['monthly_expenses'])*100),'has_data':True}
     accounts=bank.session.scalars(select(DemoAccount).where(DemoAccount.owner_id==bank.owner)).all()
@@ -89,15 +130,20 @@ def allowance(bank, review_key, values):
     result=advisor.assess_loan(birth_date=birth,cashflow=flow,existing_installments=int(Decimal(profile['existing_installments'])*100),
         has_open_account=any(a.status=='open' for a in accounts),kyc_verified=bank.verified(),has_pending_loan=bool(pending),
         amount=values.get('amount'),months=values.get('months'),today=today())
-    free=max(Decimal(0),Decimal(profile['monthly_income'])-Decimal(profile['monthly_expenses'])-Decimal(profile.get('emergency_buffer',0)))
+    additional_installments=max(Decimal(0),Decimal(profile['existing_installments'])-Decimal(flow.get('installments_monthly', '0')))
+    free=max(Decimal(0),Decimal(profile['monthly_income'])-Decimal(profile['monthly_expenses'])-additional_installments)
     permitted=min(Decimal(result['max_installment']),free)
     result['max_installment']=money(permitted)
     result['max_affordable_amount']=money(min(advisor.max_principal(permitted,values.get('months') or advisor.MAX_MONTHS),Decimal(advisor.MAX_AMOUNT)))
-    if result.get('monthly_payment') and Decimal(result['monthly_payment'])>permitted:
-        result['decision']='not_eligible';result['can_apply']=False
-        result['checks'].append({'code':'budget','ok':False,'message':'القسط يتجاوز الفائض بعد المصروفات والاحتياطي'})
+    if result.get('monthly_payment'):
+        budget_ok = Decimal(result['monthly_payment']) <= permitted
+        result['checks'].append({'code':'budget','ok':budget_ok,
+            'required': '<= ' + money(permitted), 'actual': result['monthly_payment'],
+            'message':'القسط في حدود المتاح بعد المصروفات والأقساط المسجلة'})
+        if not budget_ok:
+            result['decision']='not_eligible';result['can_apply']=False
     for check in result['checks']:
-        if check['code']=='monthly_income': check['message']='الدخل الشهري المحفوظ الذي صرّح به العميل'
+        if check['code']=='monthly_income': check['message']=f'متوسط الدخل من المعاملات لا يقل عن {advisor.MIN_INCOME} جنيه'
     if Decimal(result['max_affordable_amount']) < advisor.MIN_AMOUNT:
         result['max_affordable_amount']='0.00'
         result['decision']='not_eligible'; result['can_apply']=False
@@ -105,9 +151,9 @@ def allowance(bank, review_key, values):
     if permitted <= 0:
         result['decision']='not_eligible'; result['can_apply']=False
     # Suggested cuts are not consent and must never make the application eligible.
-    result['source']='stored_declared_budget_and_reviewed_identity'
+    result['source']='classified_ledger_and_loan_records'
     result['answer']=('سماحيتي بالقرض: '+ ('مطابق مبدئيًا' if result['can_apply'] else 'غير مطابق حاليًا')+
-        '. الحد التقديري للقسط '+result['max_installment']+' جنيه. محاكاة وفق سياسة Mazen التعليمية (12%، نسبة التزامات 35%)؛ ليست عرضًا بنكيًا. البيانات المالية المحفوظة ليست إثبات دخل.')
+        '. الحد التقديري للقسط '+result['max_installment']+' جنيه. محاكاة وفق سياسة Mazen التعليمية (12%، نسبة التزامات 35%)؛ ليست عرضًا بنكيًا. الأرقام مستخرجة من المعاملات المصنفة والقروض المسجلة؛ التحويلات ليست دخلًا، ولا يتم افتراض احتياطي طوارئ.')
     result['cashflow']=flow
     return result
 
@@ -130,7 +176,7 @@ def database_loan_offers(bank, review_key, values, quote_id):
         if raw: birth=date.fromisoformat(raw)
     if birth is None: missing.append('birth_date')
     if missing:
-        return {'decision':'needs_data','can_apply':False,'missing':missing,
+        return {'decision':'needs_data','can_apply':False,'checks':missing_checks(missing),'missing':missing,
                 'answer':'التقييم غير مكتمل: بعض بيانات الملف المالي أو الهوية غير مسجلة. هذا ليس رفضًا للقرض.'}
     args={k:profile[k] for k in PROFILE_FIELDS}
     args.update(amount=values['amount'],months=values['months'],loan_type=values.get('loan_type','personal'),priority=values.get('priority','lowest_total'))
@@ -159,3 +205,34 @@ def database_loan_offers(bank, review_key, values, quote_id):
                 if rec else 'لا يوجد عرض مناسب للمبلغ والمدة المطلوبين. أسباب استبعاد كل عرض موضحة في الجدول.'))
     result['profile']['source']='saved_customer_profile'
     return result
+
+
+def declared_values(bank):
+    """Return only financial fields, never encrypted collateral or another owner's data."""
+    bank.require_kyc()
+    row = bank.session.get(FinancialProfile, bank.owner)
+    return {k: v for k, v in (row.values if row else {}).items() if k in FIELDS}
+
+
+def financial_health(values):
+    """Educational budget scenarios; missing evidence stays unknown."""
+    missing = [k for k in ('monthly_income', 'monthly_expenses') if k not in values]
+    if missing:
+        return {'status': 'needs_data', 'missing': missing}
+    income, expenses = (Decimal(values[k]) for k in ('monthly_income', 'monthly_expenses'))
+    surplus = income - expenses
+    reserve = values.get('emergency_buffer')
+    reserve = Decimal(reserve) if reserve is not None else None
+    installments = values.get('existing_installments')
+    target = expenses * 3
+    gap = max(Decimal(0), target - reserve) if reserve is not None else None
+    from decimal import ROUND_CEILING
+    return {
+        'status': 'deficit' if surplus < 0 else 'balanced' if surplus == 0 else 'surplus',
+        'monthly_surplus': money(surplus),
+        'savings_rate': money(surplus / income * 100) if income else None,
+        'installment_ratio': money(Decimal(installments) / income * 100) if installments is not None and income else None,
+        'emergency_target': money(target),
+        'emergency_gap': money(gap) if gap is not None else None,
+        'emergency_months': str((gap / surplus).to_integral_value(rounding=ROUND_CEILING)) if gap is not None and surplus > 0 else ( '0' if gap == 0 else None),
+    }

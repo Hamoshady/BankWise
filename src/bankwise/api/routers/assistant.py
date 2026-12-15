@@ -75,6 +75,7 @@ def checkpoint(conversation_id: UUID, request: Request, principal=Depends(princi
     conversation = workflow.conversation(conversation_id)
     workflow.record(conversation, 'checkpoint_read')
     result = workflow.response(conversation)
+    result['messages'] = conversation.state.get('messages', [])
     session.commit()
     return result
 
@@ -164,7 +165,8 @@ def node_checkpoints(conversation_id: UUID | None = None, offset: int = Query(0,
 def recent_conversations(principal=Depends(principal_dependency),session=Depends(get_session)):
     rows=session.scalars(select(AssistantConversation).where(AssistantConversation.owner_id==UUID(principal.subject_id)).order_by(AssistantConversation.updated_at.desc()).limit(30)).all()
     return {'conversations':[{'id':str(r.id),'status':r.state.get('status'), 'dataset':r.state.get('dataset','demo'),
-        'updated_at':r.updated_at.isoformat()} for r in rows]}
+        'title': next((m['text'][:80] for m in r.state.get('messages', []) if m['role'] == 'user'), 'محادثة سابقة'),
+        'updated_at':r.updated_at.isoformat()} for r in rows if r.state.get('kind') != 'goal_advisor']}
 
 
 @router.get('/demo/beneficiaries')
@@ -173,3 +175,40 @@ def beneficiaries(request: Request, principal=Depends(principal_dependency),sess
     rows=session.execute(select(DemoAccount.id,DemoAccount.account_number,User.username).join(User,User.id==DemoAccount.owner_id).join(
         DemoCustomer,DemoCustomer.owner_id==User.id).where(DemoAccount.status=='open',DemoCustomer.verified.is_(True),User.active.is_(True)).order_by(User.username,DemoAccount.id).limit(100)).all()
     return {'beneficiaries':[{'id':str(id),'account_number':number,'label':username + ' · حساب ' + number} for id,number,username in rows]}
+
+
+@router.get('/offers')
+def promotions(request:Request, principal=Depends(principal_dependency)):
+    if not request.app.state.banking_demo: raise NotFound()
+    from bankwise.agents.commerce import OFFERS,offer
+    return {'offers':[offer(key) for key in OFFERS],'demo':True}
+
+
+@router.get('/cards')
+def list_cards(request:Request, principal=Depends(principal_dependency), session=Depends(get_session)):
+    if not request.app.state.banking_demo: raise NotFound()
+    from bankwise.agents.banking import DemoBanking
+    from bankwise.agents.commerce import cards
+    return cards(DemoBanking(session,principal.subject_id))
+
+
+from pydantic import BaseModel,ConfigDict
+from typing import Literal
+
+class CardInput(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    request_id: UUID
+    account_id: UUID
+    kind: Literal['debit','credit']
+    credit_limit: Literal[0,5000,10000,25000,50000]=0
+
+
+@router.post('/cards')
+def issue_card(body:CardInput,request:Request,principal=Depends(principal_dependency),session=Depends(get_session),security=Depends(get_security)):
+    if not request.app.state.banking_demo: raise NotFound()
+    from bankwise.agents.banking import DemoBanking
+    from bankwise.agents.commerce import create_card
+    result=create_card(DemoBanking(session,principal.subject_id),body)
+    security.record_access('banking.demo_card_created',principal.subject_id)
+    session.commit()
+    return result

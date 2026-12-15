@@ -87,3 +87,5 @@ uvicorn==0.54.0
 websockets==17.4
 xxhash==4.1.0
 zstandard==0.25.0
+
+pypdf==5.9.0

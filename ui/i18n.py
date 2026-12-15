@@ -872,15 +872,21 @@ EN = {'نظرة عامة': 'Overview',
 def language(): return st.session_state.get('language','ar')
 
 def t(value):
-    if language()!='en': return value
     if isinstance(value,list): return [t(item) for item in value]
     if isinstance(value,dict): return {t(k):t(v) for k,v in value.items()}
     if not isinstance(value,str): return value
-    if value in EN: return EN[value]
-    # Preserve amounts/names in composed labels, translating stable catalogue fragments.
-    for ar,en in sorted(EN.items(),key=lambda item:-len(item[0])):
-        if len(ar)>=5 and ar in value: value=value.replace(ar,en)
-    return value
+    if language()=='en':
+        if value in EN:
+            value=EN[value]
+        else:
+            for ar,en in sorted(EN.items(),key=lambda item:-len(item[0])):
+                if len(ar)>=5 and ar in value: value=value.replace(ar,en)
+    # Generic interface labels; source URLs retain their original destinations.
+    import re
+    return re.sub(r'https?://[^\s<>]+|\bCIB\b',
+                  lambda match: match[0] if match[0].lower().startswith(('http://','https://')) else ('the source bank' if language()=='en' else 'البنك المصدر'),
+                  value, flags=re.IGNORECASE)
+
 
 def localized_format(formatter):
     return lambda value:t(formatter(value))
@@ -892,3 +898,31 @@ EN.update({'انتظر دقيقة قبل طلب كود جديد. استخدم ا
 EN.update({'عن التطبيق': 'About the app', 'SAM-BANK مشروع تعليمي يحاكي الخدمات المصرفية، ولا يتعامل بأموال حقيقية. عروض القروض افتراضية، وفي التشغيل المحلي تظهر أكواد التحقق داخل التطبيق بدل إرسال SMS.': 'SAM-BANK is an educational banking simulation with no real funds. Loan offers are fictional. In local mode, verification codes appear in the app instead of being sent by SMS.', 'حساب بالجنيه المصري · يبدأ بصفر بعد الموافقة': 'EGP account · Starts with zero balance after approval', 'اضغط OTP لعرض كود التسجيل.': 'Select OTP to view your registration code.', 'حساب شخصي بالجنيه · الحد الأدنى للعمر 21 سنة.': 'Personal EGP account · Minimum age 21.', 'اختيار عملة أجنبية يعبّر عن الغرض فقط؛ الحساب المتاح حاليًا بالجنيه.': 'Foreign currency describes the account purpose only; the available account is in EGP.', 'كل إيداع يُسجّل في حركة الحساب مع هوية المسؤول وسبب الإيداع.': 'Each deposit records the operator and reason in the account ledger.', 'فوائد سنوية على الرصيد المتناقص · الرسوم تُدفع مقدمًا · لا يشمل التأمين أو الضرائب': 'Reducing-balance annual interest · Upfront fees · Insurance and taxes excluded', 'راجع دخلك والتزاماتك الشهرية قبل المقارنة.': 'Review your monthly income and commitments before comparing.', 'قارن العروض واختار المناسب قبل تأكيد OTP.': 'Compare offers and choose one before OTP confirmation.', 'اضغط زر OTP لعرض رمز الدخول.': 'Select OTP to view your sign-in code.', 'التأكيد يرسل الطلب للمراجعة، ولا يعني الموافقة عليه أو صرف التمويل.': 'Confirmation submits the request for review; it does not approve or disburse the loan.', 'اضغط زر عرض الكود لاستكمال تغيير كلمة المرور.': 'Select Show code to continue resetting your password.', 'عرض الكود': 'Show code'})
 
 EN.update({'التقييم باستخدام بيانات حسابك المحفوظة.':'Assessment using your saved account details.','السن':'Age','الرصيد المتاح':'Available balance','السن خارج الحدود المسموحة: من 21 إلى 60 سنة':'Age must be between 21 and 60','السن عند نهاية السداد يتجاوز 65 سنة':'Age at maturity exceeds 65','الرصيد المتاح لا يغطي الرسوم المقدمة':'Available balance does not cover upfront fees','لا يوجد حساب مفتوح':'No open account','يوجد طلب قرض قيد المراجعة':'A loan request is already under review'})
+
+EN.update({
+ 'المستشار المالي': 'Financial advisor',
+ 'تقييم ميزانيتك المحفوظة': 'Your saved budget assessment',
+ 'التقييم مبني على ميزانيتك المصرح بها؛ احتياطي الطوارئ هدف استرشادي يعادل 3 شهور من المصروفات.': 'Based on your declared budget; the emergency reserve is an illustrative target of three months of expenses.',
+ 'الفائض الشهري: ': 'Monthly surplus: ',
+ 'هدف احتياطي الطوارئ: ': 'Emergency reserve target: ',
+ 'المتبقي لاحتياطي الطوارئ: ': 'Emergency reserve gap: ',
+ 'شهور تغطية الطوارئ عند تخصيص كل الفائض: ': 'Months to fund the reserve using all surplus: ',
+ 'نسبة الأقساط إلى الدخل: ': 'Instalments as a share of income: ',
+ 'المصروفات تتجاوز الدخل؛ راجع الإنفاق الاختياري قبل الالتزام بهدف جديد.': 'Expenses exceed income; review discretionary spending before committing to a new goal.',
+ 'احفظ ميزانيتك لتظهر عند العودة. احتياطي الطوارئ مبلغ مخصص فعلًا وليس رصيد الحساب.': 'Save your budget for your next visit. The emergency reserve is explicitly allocated money, not your account balance.',
+ 'الأقساط الشهرية': 'Monthly instalments',
+ 'احتياطي الطوارئ المخصص': 'Allocated emergency reserve',
+ 'حفظ الميزانية': 'Save budget',
+})
+
+EN.update({
+ 'سجل المحادثات': 'Chat history',
+ 'عرض المحادثات المحفوظة': 'Show saved conversations',
+ 'اختار محادثة': 'Choose a conversation',
+ 'فتح المحادثة': 'Open conversation',
+ 'محادثة سابقة': 'Previous conversation',
+ 'لا توجد محادثات محفوظة بعد.': 'No saved conversations yet.',
+ 'اكتشف العرض': 'Explore offer',
+})
+
+EN.update({'اسأل المساعد عن التفاصيل': 'Ask the assistant for details', 'المراجع الخارجية التالية منفصلة عن قواعد SAM-BANK التجريبية.': 'The external references below are separate from SAM-BANK demo rules.'})

@@ -1,0 +1,8 @@
+{
+  "tool": "built-in image_gen",
+  "assets": {
+    "bmw.png": "Create a photorealistic luxury automotive advertising background for a banking demo app. Wide landscape 3:2. A sleek dark metallic BMW sports sedan in front three-quarter view on a pristine dark studio floor with subtle teal light strips and atmospheric emerald lighting, premium realistic photography, crisp reflections, restrained youthful aesthetic. Car occupies lower center two thirds; top third dark negative space for HTML Arabic typography added separately. No text, no price, no watermark. Save image as project asset.",
+    "home.png": "Photorealistic real estate advertising background, wide landscape 3:2. Beautiful contemporary two-story white stone villa with floor-to-ceiling glass, palm landscaping and small turquoise pool, warm interior lighting at twilight, cinematic premium architectural photography. Dark navy sky in top third kept free for Arabic HTML text overlay. Young aspirational bank campaign, meticulous realistic architectural details. No text, no typography, no watermark.",
+    "tech.png": "Photorealistic premium tech bundle advertising background for a youthful banking demo app. Landscape 3:2 image. Unbranded sophisticated silver thin laptop open with soft purple gradient screen, premium dark smartphone standing beside it and wireless headphones arranged on a charcoal plinth. Rich electric violet and midnight navy studio lighting, meticulously detailed realistic product photography, glossy controlled highlights. Products in bottom two-thirds and upper third dark negative space for HTML Arabic typography. No lettering, no logos, no prices, no watermark."
+  }
+}

@@ -46,7 +46,10 @@ class DemoBanking:
 
     def prepare(self, tool, args):
         self.require_kyc()
-        if tool == 'execute_transfer':
+        if tool == 'purchase_offer':
+            from bankwise.agents.commerce import prepare_purchase
+            prepare_purchase(self, args)
+        elif tool == 'execute_transfer':
             source_id = self.account(args['account_id']).id
             dest_id = self.account(args['beneficiary_id'], owned=False).id
             if source_id == dest_id:
@@ -69,7 +72,7 @@ class DemoBanking:
         elif tool == 'close_account':
             account = self.account(args['account_id'], lock=True)
             outstanding = self.session.scalar(select(DemoLoan.id).where(
-                DemoLoan.owner_id == self.owner, DemoLoan.status == 'pending_review').limit(1))
+                DemoLoan.owner_id == self.owner, DemoLoan.status.in_(['pending_review','active','approved','disbursed'])).limit(1))
             if account.status != 'open' or account.balance != 0 or outstanding is not None:
                 raise Conflict()
         elif tool == 'open_account':
@@ -124,6 +127,9 @@ class DemoBanking:
     def execute(self, tool, args, operation_id):
         # Always recheck at execution; balances/KYC/limits can change after the quote.
         self.prepare(tool, args)
+        if tool == 'purchase_offer':
+            from bankwise.agents.commerce import purchase
+            return purchase(self, args, operation_id)
         if tool == 'execute_transfer':
             source = self.account(args['account_id'])
             destination = self.account(args['beneficiary_id'], owned=False)
@@ -156,7 +162,7 @@ class DemoBanking:
         if tool == 'check_closing_conditions':
             account = self.account(args['account_id'])
             loan = self.session.scalar(select(DemoLoan.id).where(
-                DemoLoan.owner_id == self.owner, DemoLoan.status == 'pending_review').limit(1))
+                DemoLoan.owner_id == self.owner, DemoLoan.status.in_(['pending_review','active','approved','disbursed'])).limit(1))
             return {'can_close': account.status == 'open' and account.balance == 0 and loan is None, 'demo': True}
         query = select(DemoAccount).where(DemoAccount.owner_id == self.owner).order_by(DemoAccount.id)
         accounts = [self.account(args['account_id'])] if args.get('account_id') else list(self.session.scalars(query))
@@ -171,7 +177,7 @@ class DemoBanking:
                                                               DemoTransaction.id.desc()).limit(100)).all()
         deposit_ids = set(self.session.scalars(select(DemoDeposit.transaction_id).where(DemoDeposit.transaction_id.in_([t.id for t in transactions])))) if transactions else set()
         rows = [{'id': str(t.id), 'reference': t.reference, 'amount': money(t.amount),
-                 'kind': 'demo_deposit' if t.id in deposit_ids else 'transfer',
+                 'kind': 'demo_deposit' if t.id in deposit_ids else ('purchase' if t.flow_kind=='expense' and t.destination_id is None else 'transfer'),
                  'direction': 'internal' if t.source_id in ids and t.destination_id in ids else
                               'debit' if t.source_id in ids else 'credit',
                  'created_at': t.created_at.isoformat()} for t in transactions]

@@ -43,7 +43,7 @@ class DemoTransaction(Base):
     merchant: Mapped[str | None] = mapped_column(String(60))
     operation_id: Mapped[UUID] = mapped_column(unique=True)
     source_id: Mapped[UUID | None] = mapped_column(ForeignKey("demo_accounts.id"))
-    destination_id: Mapped[UUID] = mapped_column(ForeignKey("demo_accounts.id"))
+    destination_id: Mapped[UUID | None] = mapped_column(ForeignKey("demo_accounts.id"))
     amount: Mapped[int] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -102,3 +102,16 @@ class IdentityReview(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DemoCard(Base):
+    __tablename__ = 'demo_cards'
+    __table_args__ = (CheckConstraint("kind IN ('debit','credit')", name='ck_card_kind'),
+        CheckConstraint("(kind='debit' AND credit_limit=0) OR (kind='credit' AND credit_limit IN (500000,1000000,2500000,5000000))", name='ck_card_limit'))
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=new_opaque_uuid)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey('users.id'), index=True)
+    account_id: Mapped[UUID] = mapped_column(ForeignKey('demo_accounts.id'))
+    request_id: Mapped[UUID] = mapped_column(unique=True)
+    number: Mapped[str] = mapped_column(String(16), unique=True)
+    kind: Mapped[str] = mapped_column(String(8))
+    credit_limit: Mapped[int] = mapped_column(BigInteger, default=0)

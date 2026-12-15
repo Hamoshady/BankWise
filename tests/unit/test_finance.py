@@ -240,3 +240,36 @@ def test_pending_forecast_does_not_carry_income_into_another_month(bank, monkeyp
     monkeypatch.setattr(finance, 'today', lambda: date(2026, 12, 1))
     second = workflow(bank).chat(ChatInput(message='19000', conversation_id=first['conversation_id']))
     assert second['missing'] == ['income_received']
+
+
+def test_advisor_profile_persistence_isolation_and_private_fields(bank):
+    from bankwise.agents.banking import DemoBanking
+    from bankwise.agents.customer_finance import save_values, declared_values, financial_health
+    from bankwise.database.models import FinancialProfile
+    session, alice, bob, *_ = bank
+    owner = DemoBanking(session, alice)
+    save_values(owner, {'monthly_income': '20000', 'monthly_expenses': '15000',
+                        'emergency_buffer': '10000', 'existing_installments': '2000'})
+    row = session.get(FinancialProfile, alice)
+    row.values = {**row.values, 'loan_collateral': {'encrypted_document': 'secret'}}
+    session.commit()
+    session.expire_all()
+    values = declared_values(DemoBanking(session, alice))
+    assert 'loan_collateral' not in values
+    assert declared_values(DemoBanking(session, bob)) == {}
+    health = financial_health(values)
+    assert health['monthly_surplus'] == '5000.00'
+    assert health['emergency_target'] == '45000.00'
+    assert health['emergency_gap'] == '35000.00'
+    assert health['emergency_months'] == '7'
+    assert health['installment_ratio'] == '10.00'
+
+
+def test_advisor_missing_and_deficit_do_not_invent_reserves():
+    from bankwise.agents.customer_finance import financial_health
+    assert financial_health({})['status'] == 'needs_data'
+    result = financial_health({'monthly_income': '0', 'monthly_expenses': '100'})
+    assert result['status'] == 'deficit'
+    assert result['savings_rate'] is None
+    assert result['emergency_gap'] is None
+    assert result['emergency_months'] is None

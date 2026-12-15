@@ -233,11 +233,10 @@ def test_saved_budget_does_not_override_new_egyptian_input(bank):
     result=service.chat(ChatInput(message='مرتبي ٢٠٠٠٠ ومصاريفي ٨٠٠٠',tool='plan_savings',arguments={'goal_amount':'30000','months':6}))
     assert result['status']=='completed'
     saved=stored_values(service.bank)
-    from decimal import Decimal
-    assert Decimal(saved['monthly_income'])==20000 and Decimal(saved['monthly_expenses'])==8000
-    assert saved['living_expenses']=='7000.00'
+    assert 'monthly_income' not in saved and 'monthly_expenses' not in saved
+    assert saved['existing_installments']=='0.00'
     fresh=workflow(bank).chat(ChatInput(message='plan',language='en',tool='plan_savings',arguments={'goal_amount':'30000','months':6}))
-    assert fresh['status']=='completed' and 'Goal:' in fresh['answer']
+    assert fresh['status']=='completed'
 
 
 def test_savings_target_returns_immediately_when_database_has_no_budget(bank):
@@ -249,3 +248,18 @@ def test_savings_target_returns_immediately_when_database_has_no_budget(bank):
     assert data['target_only'] and 'current_balance' in data
     restored=service.response(service.conversation(UUID(result['conversation_id'])))
     assert restored['results'][0]['data']['monthly_target']=='8333.34'
+
+
+def test_chat_history_survives_reload_and_keeps_turns(bank):
+    service = workflow(bank)
+    first = service.chat(ChatInput(message='سؤال أول', tool='search_knowledge_base'))
+    second = service.chat(ChatInput(message='سؤال تاني', tool='search_knowledge_base',
+                                   conversation_id=first['conversation_id']))
+    bank[0].commit()
+    bank[0].expire_all()
+    row = service.conversation(UUID(first['conversation_id']))
+    assert [m['text'] for m in row.state['messages'] if m['role'] == 'user'] == ['سؤال أول', 'سؤال تاني']
+    assert row.state['messages'][-1]['response'] == second
+    assert 'messages' not in second
+    with pytest.raises(NotFound):
+        workflow(bank, bank[2]).conversation(row.id)

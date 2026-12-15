@@ -1,0 +1,9 @@
+{
+  "bank": "CIB Egypt — external research, not products issued by SAM-BANK",
+  "products": [
+    {"id":"premium","name":"CIB Premium — شهادة ثابتة","kind":"fixed","match":"3-Year Fixed Premium CD","annual_rate":"19.00","minimum":"50000","multiple":"1000","term_months":36,"payout":"شهري","available":true,"verified_at":"2026-12-15","effective_date":"2026-11-23","source_url":"https://www.cibeg.com/en/personal/accounts-and-deposits/deposits/highest-cd","risk":"ربط 3 سنوات؛ الاسترداد المبكر له خصومات. التضخم قد يقلل القوة الشرائية. العائد المحسوب إجمالي قبل الرسوم ومن دون إعادة استثمار."},
+    {"id":"floating","name":"CIB — شهادة متغيرة","kind":"variable","match":"3-Year Floating CD","annual_rate":"20.50","minimum":"1000","multiple":"1000","term_months":36,"payout":"شهري","available":true,"verified_at":"2026-12-15","effective_date":"2026-11-10","source_url":"https://www.cibeg.com/en/personal/accounts-and-deposits/deposits/highest-cd","risk":"مرتبط بسعر البنك المركزي ويتغير؛ ليس عائدًا مضمونًا للمدة القادمة. ربط 3 سنوات وخصومات استرداد مبكر."},
+    {"id":"savers","name":"CIB Savers — حساب توفير","kind":"savings","annual_rate":null,"minimum":null,"term_months":0,"payout":"وفق شريحة العميل وشروط الحساب","available":true,"verified_at":"2026-12-15","source_url":"https://www.cibeg.com/en/personal/accounts-and-deposits/saving-accounts/savers","risk":"سائل، لكن العائد يعتمد على الشريحة والرصيد وشروط البنك. لا يوجد معدل موثّق مناسب لهذا العميل؛ لا يُضاف عائد رقمي للخطة."},
+    {"id":"osoul","name":"CIB أصول — صندوق سوق نقد","kind":"fund","annual_rate":null,"minimum":null,"term_months":0,"payout":"تراكمي متغير","available":false,"verified_at":"2026-12-15","source_url":"https://www.cibeg.com/en/personal/funds/osoul","risk":"صفحة البنك تعلن وقف الاكتتاب حتى إشعار آخر. عائد الاستثمار غير مضمون، والأداء السابق ليس توقعًا للعائد المستقبلي."}
+  ]
+}

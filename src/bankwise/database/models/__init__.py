@@ -103,3 +103,5 @@ from bankwise.database import graph_schema  # noqa: E402,F401
 from bankwise.database.models.onboarding import OnboardingApplication, SignupChallenge, DemoDeposit  # noqa: E402,F401
 
 from bankwise.database.models.experience import FinancialProfile, PasswordResetChallenge
+
+from bankwise.database.models.assistant import DemoCard

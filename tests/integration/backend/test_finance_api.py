@@ -62,3 +62,19 @@ def test_finance_validation_auth_and_combined_followup(assistant):
     assert api.client.post('/api/v1/assistant/chat', headers=api.headers(), json={
         'message': 'خطة', 'dataset': 'berka', 'tool': 'plan_savings',
         'arguments': {'goal_amount': '1', 'months': 1, 'monthly_income': '2', 'monthly_expenses': '1'}}).status_code == 422
+
+
+def test_advisor_profile_roundtrip_and_partial_validation(assistant):
+    api = assistant
+    root = '/api/v1/financial-profile'
+    values = {'monthly_income': '20000.00', 'monthly_expenses': '15000.00',
+              'existing_installments': '2000.00', 'emergency_buffer': '10000.00',
+              'expense_categories': {'rent': '8000.00'}}
+    saved = api.client.put(root, headers=api.headers(), json=values)
+    assert saved.status_code == 200, saved.text
+    restored = api.client.get(root, headers=api.headers()).json()
+    assert restored['declared_values']['monthly_income'] == '20000.00'
+    assert restored['health']['emergency_months'] == '7'
+    assert api.client.get(root, headers=api.headers('bob')).json()['declared_values'] == {}
+    assert api.client.put(root, headers=api.headers(), json={'monthly_expenses': '1000'}).status_code == 422
+    assert api.client.get(root).status_code == 401

@@ -9,18 +9,19 @@ from bankwise.agents.loans import ADVICE_FIELDS
 from bankwise.agents.finance import TOOLS as FINANCE_TOOLS, PROFILE as FINANCE_PROFILE
 
 Tool = Literal['get_statement', 'get_last_withdrawals', 'get_last_deposits', 'analyze_spending',
-    'export_statement_pdf', 'execute_transfer', 'check_eligibility', 'calc_installments',
+    'export_statement_pdf', 'purchase_offer', 'execute_transfer', 'check_eligibility', 'calc_installments',
     'search_knowledge_base', 'create_loan_request', 'check_kyc_status', 'open_account',
     'check_closing_conditions', 'close_account', 'compare_loan_offers', 'financial_summary', 'forecast_balance', 'plan_savings', 'review_savings_goal']
-GATED = {'execute_transfer', 'create_loan_request', 'open_account', 'close_account'}
+GATED = {'purchase_offer', 'execute_transfer', 'create_loan_request', 'open_account', 'close_account'}
 AGENTS = {
     'finance': FINANCE_TOOLS,
     'info': {'get_statement', 'get_last_withdrawals', 'get_last_deposits', 'analyze_spending', 'export_statement_pdf'},
-    'transfer': {'execute_transfer'},
+    'transfer': {'execute_transfer', 'purchase_offer'},
     'loan': {'compare_loan_offers', 'check_eligibility', 'calc_installments', 'create_loan_request', 'search_knowledge_base'},
     'account': {'check_kyc_status', 'open_account', 'check_closing_conditions', 'close_account'},
 }
 REQUIRED = {
+    'purchase_offer': {'account_id', 'promotion_id'},
     'execute_transfer': {'account_id', 'beneficiary_id', 'amount'},
     'create_loan_request': {'quote_id', 'quote_version', 'offer_id'},
     'calc_installments': {'amount', 'months', 'annual_rate'},
@@ -52,6 +53,7 @@ AccountReference = UUID | Annotated[str, Field(pattern=r'^[0-9]{12}$')]
 
 class Arguments(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    promotion_id: Literal['bmw', 'home', 'tech'] | None = None
     goal_amount: Money | None = None
     monthly_expenses: Money | None = None
     income_received: Money | None = None

@@ -6,6 +6,32 @@ from bankwise.core.security import Principal
 from test_api import api, password_hash, PASSWORD, full_login
 from test_onboarding import setup, begin, ROOT, DATA, capture_selfie
 
+def seed_financial_records(a, username, income, expenses, installment):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+    from sqlalchemy import delete
+    from bankwise.agents import advisor
+    from bankwise.agents.finance import today
+    from bankwise.database.models import DemoTransaction, DemoLoan
+    with a.db.session() as session, session.begin():
+        owner=session.scalar(select(User).where(User.username==username))
+        account=session.scalar(select(DemoAccount).where(DemoAccount.owner_id==owner.id))
+        recipient=session.scalar(select(User).where(User.username=='processor'))
+        external=DemoAccount(owner_id=recipient.id, balance=0, status='open')
+        session.add(external); session.flush()
+        session.execute(delete(DemoTransaction).where((DemoTransaction.source_id==account.id)|(DemoTransaction.destination_id==account.id)))
+        session.execute(delete(DemoLoan).where(DemoLoan.owner_id==owner.id))
+        for offset in (1,2,3):
+            day=advisor.add_months(today().replace(day=1),-offset).replace(day=15)
+            stamp=datetime.combine(day,datetime.min.time(),timezone.utc)
+            session.add(DemoTransaction(operation_id=uuid4(),source_id=None,destination_id=account.id,
+                amount=income*100,flow_kind='income',created_at=stamp))
+            session.add(DemoTransaction(operation_id=uuid4(),source_id=account.id,destination_id=external.id,
+                amount=expenses*100,flow_kind='expense',category='bills',created_at=stamp))
+        if installment:
+            session.add(DemoLoan(operation_id=uuid4(),owner_id=owner.id,status='active',details={'monthly_payment':str(installment)}))
+
+
 def test_immutable_ocr_camera_and_unique_username(setup):
     a=setup; app,h=begin(a)
     assert a.client.post(ROOT+'/selfie/challenge',headers=h).status_code==409
@@ -62,7 +88,8 @@ def test_profile_is_owner_scoped_and_reused_in_new_conversation(api):
     h=a.headers('alice'); root='/api/v1/financial-profile'
     values={'monthly_income':'20000.00','monthly_expenses':'10000.00','existing_installments':'1000.00','emergency_buffer':'500.00'}
     assert a.client.put(root,headers=h,json=values).status_code==200
-    assert a.client.get(root,headers=a.headers('bob')).json()['values']=={}
+    assert a.client.get(root,headers=a.headers('bob')).json()['values']=={'existing_installments':'0.00'}
+    seed_financial_records(a,'alice',20000,10000,1000)
     r=a.client.post('/api/v1/assistant/chat',headers=h,json={'message':'plan','language':'en','tool':'plan_savings','arguments':{'goal_amount':'30000','months':6}})
     assert r.status_code==200,r.text
     assert r.json()['status']=='completed',r.text
@@ -79,12 +106,14 @@ def test_allowance_uses_reviewed_identity_and_saved_budget_without_disbursement(
     endpoint='/api/v1/financial-profile'
     profile={'monthly_income':'20000','monthly_expenses':'8000','existing_installments':'1000','emergency_buffer':'1000'}
     assert a.client.put(endpoint,headers=headers,json=profile).status_code==200
+    seed_financial_records(a,'new_customer',20000,8000,1000)
     r=a.client.post('/api/v1/assistant/chat',headers=headers,json={'message':'سماحيتي بالقرض','tool':'check_eligibility'})
     assert r.status_code==200,r.text
     data=r.json()['results'][0]['data']
     assert data['can_apply'] and data['max_installment']=='6000.00'
-    assert data['source']=='stored_declared_budget_and_reviewed_identity'
+    assert data['source']=='classified_ledger_and_loan_records'
     assert a.client.put(endpoint,headers=headers,json={**profile,'monthly_expenses':'19500'}).status_code==200
+    seed_financial_records(a,'new_customer',20000,19500,1000)
     r=a.client.post('/api/v1/assistant/chat',headers=headers,json={'message':'loan allowance','language':'en','tool':'check_eligibility'})
     assert r.status_code==200,r.text
     data=r.json()['results'][0]['data']
@@ -106,7 +135,7 @@ def test_selfie_upload_accepts_realistic_size_and_cannot_precede_details(setup):
     assert a.client.post(ROOT+'/selfie',headers=h,json={'nonce':nonce,'image':encoded,'consent':True}).status_code==200
 
 
-def test_database_loan_comparison_and_changed_profile_cannot_apply(setup):
+def test_database_allowance_checks_amount_term_and_stored_profile(setup):
     from test_onboarding import prepare,decision,login
     a=setup;app,h=prepare(a)
     assert a.client.post(ROOT+'/submit',headers=h).status_code==200
@@ -117,20 +146,121 @@ def test_database_loan_comparison_and_changed_profile_cannot_apply(setup):
         account=s.scalar(select(DemoAccount).where(DemoAccount.owner_id==u.id));account.balance=1_000_000
     budget={'monthly_income':'30000','monthly_expenses':'14000','existing_installments':'2000','emergency_buffer':'1000'}
     assert a.client.put('/api/v1/financial-profile',headers=headers,json=budget).status_code==200
+    seed_financial_records(a,'new_customer',30000,14000,2000)
     body={'message':'سماحيتي بالقرض','tool':'check_eligibility','arguments':{'amount':'20000','months':12,'loan_type':'personal'}}
     r=a.client.post('/api/v1/assistant/chat',headers=headers,json=body)
     assert r.status_code==200,r.text
     data=r.json()['results'][0]['data']
-    assert len(data['offers'])==3 and data['recommendation'] and data['customer_snapshot']['age']>=21
-    assert data['database_bound'] and data['customer_snapshot']['monthly_income']=='30000'
-    # Injected income must not override the stored profile in this route.
-    bad=a.client.post('/api/v1/assistant/chat',headers=headers,json={**body,'arguments':{**body['arguments'],'amount':'1000000','monthly_income':'999999'}})
+    assert 'offers' not in data and data['can_apply']
+    checks = {c['code']: c for c in data['checks']}
+    assert checks['age_at_application']['ok'] and checks['age_at_application']['actual'] >= 21
+    assert checks['monthly_income']['actual'] == '30000.00'
+    assert checks['amount_range']['ok'] and checks['term_range']['ok']
+    bad=a.client.post('/api/v1/assistant/chat',headers=headers,json={**body,'arguments':{
+        **body['arguments'],'amount':'1000000','months':60,'monthly_income':'999999'}})
     assert bad.status_code==200,bad.text
     denied=bad.json()['results'][0]['data']
-    assert denied['recommendation'] is None and all(o['reasons'] for o in denied['offers'])
-    assert denied['customer_snapshot']['monthly_income']=='30000'
-    # Quotes remain valid only while the financial profile is unchanged.
+    checks = {c['code']: c for c in denied['checks']}
+    assert not denied['can_apply'] and not checks['amount_range']['ok'] and not checks['term_range']['ok']
+    assert checks['monthly_income']['actual'] == '30000.00'
     assert a.client.put('/api/v1/financial-profile',headers=headers,json={**budget,'monthly_income':'1000'}).status_code==200
-    apply=a.client.post('/api/v1/assistant/chat',headers=headers,json={'message':'apply','tool':'create_loan_request','arguments':{
-        'quote_id':data['quote_id'],'quote_version':data['quote_version'],'offer_id':data['recommendation']['policy_id']}})
-    assert apply.status_code==409,apply.text
+    seed_financial_records(a,'new_customer',1000,14000,2000)
+    updated=a.client.post('/api/v1/assistant/chat',headers=headers,json=body).json()['results'][0]['data']
+    assert not updated['can_apply']
+    assert not next(c for c in updated['checks'] if c['code']=='monthly_income')['ok']
+
+
+def test_collateral_encrypted_owner_scoped_and_missing_table(api):
+    from cryptography.fernet import Fernet
+    from bankwise.database.models import FinancialProfile
+    import io
+    from pypdf import PdfWriter
+    a = api
+    a.app.state.banking_demo = True
+    a.app.state.review_key = Fernet.generate_key().decode()
+    with a.db.session() as s, s.begin():
+        for name in ('alice', 'bob'):
+            u = s.scalar(select(User).where(User.username == name))
+            s.add(UserRole(user_id=u.id, role='customer'))
+            a.users[name] = Principal(str(u.id), a.users[name].roles | {'customer'})
+            s.add(DemoCustomer(owner_id=u.id, verified=True))
+    stream = io.BytesIO()
+    writer = PdfWriter(); writer.add_blank_page(width=200, height=200)
+    writer.add_metadata({'/Title': 'x' * 20000}); writer.write(stream)
+    raw = stream.getvalue()
+    root = '/api/v1/financial-profile'
+    for kind in ('car', 'home', 'job'):
+        r = a.client.put(root + '/loan-collateral/' + kind, headers=a.headers('alice'),
+                         files={'document': ('document.pdf', raw, 'application/pdf')})
+        assert r.status_code == 200, r.text
+        assert r.json()['kind'] == kind and r.json()['status'] == 'pending_review'
+    with a.db.session() as s:
+        u = s.scalar(select(User).where(User.username == 'alice'))
+        stored = s.get(FinancialProfile, u.id).values['loan_collateral']
+        assert stored['kind'] == 'job'
+        assert Fernet(a.app.state.review_key.encode()).decrypt(stored['encrypted_document'].encode()) == raw
+        bob = s.scalar(select(User).where(User.username == 'bob'))
+        assert s.get(FinancialProfile, bob.id) is None
+    for name in ('alice', 'bob'):
+        assert a.client.get(root, headers=a.headers(name)).json()['values'] == {'existing_installments':'0.00'}
+    assert a.client.put(root + '/loan-collateral/car', headers=a.headers('alice'),
+        files={'document': ('bad.png', b'not an image', 'image/png')}).status_code == 422
+    assert a.client.put(root + '/loan-collateral/invalid', headers=a.headers('alice'),
+        files={'document': ('bad.pdf', b'bad pdf', 'application/pdf')}).status_code == 422
+    assert a.client.put(root + '/loan-collateral/car', headers=a.headers('alice'),
+        files={'document': ('large.pdf', b'x' * (5 * 1024 * 1024 + 1), 'application/pdf')}).status_code == 413
+    for arguments in ({}, {'amount': '20000', 'months': 12, 'loan_type': 'personal'}):
+        r = a.client.post('/api/v1/assistant/chat', headers=a.headers('alice'), json={
+            'message': 'سماحيتي بالقرض', 'tool': 'check_eligibility', 'arguments': arguments})
+        assert r.status_code == 200, r.text
+        data = r.json()['results'][0]['data']
+        assert data['decision'] == 'needs_data' and data['checks']
+        assert all(c['ok'] is None for c in data['checks'] if c['code'] in data['missing'])
+        assert any(c['code']=='kyc' and c['ok'] for c in data['checks'])
+        assert 'encrypted_document' not in r.text
+
+
+def test_automatic_finances_ignore_manual_budget_and_isolate_owner(api):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+    from bankwise.agents import advisor
+    from bankwise.agents.finance import today
+    from bankwise.database.models import DemoTransaction, DemoLoan
+    a = api
+    a.app.state.banking_demo = True
+    with a.db.session() as s, s.begin():
+        owners, accounts = {}, {}
+        for name in ('alice', 'bob'):
+            u = s.scalar(select(User).where(User.username == name))
+            owners[name] = u.id
+            s.add(UserRole(user_id=u.id, role='customer'))
+            a.users[name] = Principal(str(u.id), a.users[name].roles | {'customer'})
+            s.add(DemoCustomer(owner_id=u.id, verified=True))
+            account = DemoAccount(owner_id=u.id, balance=10000000, status='open')
+            s.add(account); s.flush(); accounts[name] = account.id
+        end = today().replace(day=1)
+        for offset in (1, 2, 3):
+            day = advisor.add_months(end, -offset).replace(day=15)
+            stamp = datetime.combine(day, datetime.min.time(), timezone.utc)
+            s.add(DemoTransaction(operation_id=uuid4(), source_id=None, destination_id=accounts['alice'],
+                amount=3000000, flow_kind='income', created_at=stamp))
+            s.add(DemoTransaction(operation_id=uuid4(), source_id=accounts['alice'], destination_id=accounts['bob'],
+                amount=800000, flow_kind='expense', category='bills', created_at=stamp))
+            s.add(DemoTransaction(operation_id=uuid4(), source_id=accounts['bob'], destination_id=accounts['alice'],
+                amount=9000000, flow_kind='transfer', created_at=stamp))
+        s.add(DemoLoan(operation_id=uuid4(), owner_id=owners['alice'], status='active', details={'monthly_payment':'1000.00'}))
+        s.add(DemoLoan(operation_id=uuid4(), owner_id=owners['alice'], status='pending_review', details={'monthly_payment':'9000.00'}))
+        s.add(DemoLoan(operation_id=uuid4(), owner_id=owners['bob'], status='active', details={'monthly_payment':'2500.00'}))
+    h=a.headers('alice'); root='/api/v1/financial-profile'
+    assert a.client.put(root, headers=h, json={'monthly_income':'999999','monthly_expenses':'0','existing_installments':'0'}).status_code == 200
+    result = a.client.get(root, headers=h).json()
+    assert result['values'] == {'monthly_income':'30000.00', 'monthly_expenses':'8000.00', 'existing_installments':'1000.00'}
+    assert result['source'] == 'classified_ledger_and_loan_records'
+    bob = a.client.get(root, headers=a.headers('bob')).json()['values']
+    assert 'monthly_income' not in bob and bob['existing_installments'] == '2500.00'
+    with a.db.session() as s, s.begin():
+        s.add(DemoTransaction(operation_id=uuid4(), source_id=None, destination_id=accounts['alice'],
+            amount=500000, created_at=stamp))
+    incomplete = a.client.get(root, headers=h).json()
+    assert 'monthly_income' not in incomplete['values']
+    assert incomplete['cashflow']['unclassified_transactions'] == 1
