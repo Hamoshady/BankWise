@@ -18,7 +18,7 @@ from i18n import t, language, localized_format
 import customer_profile as profile_ui
 import commerce as commerce_ui
 
-st.set_page_config(page_title='SAM-BANK | مساحة العميل', page_icon='◈', layout='wide', initial_sidebar_state='collapsed')
+st.set_page_config(page_title='SAM-BANK | مساحة العميل', page_icon='◈', layout='wide', initial_sidebar_state='expanded')
 st.markdown(t('<style>' + Path(__file__).with_name('style.css').read_text() + '</style>'), unsafe_allow_html=True)
 S = st.session_state
 _, _lang_col = st.columns([5.2, 1.3])
@@ -27,20 +27,26 @@ with _lang_col:
 _is_ar = language() == 'ar'
 _dir = 'rtl' if _is_ar else 'ltr'
 _align = 'right' if _is_ar else 'left'
-_flex_dir = 'row'
-_expand_pos = 'right:1rem!important;left:auto!important;' if _is_ar else 'left:1rem!important;right:auto!important;'
-st.markdown(f'<style>[data-testid=stAppViewContainer]{{flex-direction:{_flex_dir}!important;}}[data-testid=stMain]{{flex:1 1 auto!important;min-width:0!important;}}[data-testid=stMainBlockContainer],[data-testid=stSidebar],[data-testid=stSidebar] [data-testid=stMarkdownContainer],[data-testid=stChatInput] textarea,[data-testid=stDataFrame],[data-testid=stAlert]{{direction:{_dir};}}[data-testid=stSidebar]:is([aria-expanded=true],[data-collapsed=false]){{width:260px!important;min-width:260px!important;max-width:260px!important;}}[data-testid=stExpandSidebarButton]{{position:fixed!important;top:0.75rem!important;{_expand_pos}z-index:9999!important;}}[data-testid=stTextInput] input,[data-testid=stNumberInput] input,[data-testid=stTextArea] textarea{{text-align:{_align};}}.eyebrow{{direction:ltr;text-align:{_align};}}</style>',unsafe_allow_html=True)
-
-# Anchor the drawer explicitly: reversing the flex row breaks Streamlit's left-collapse offset.
+# Own the drawer state instead of mixing native collapse offsets with RTL CSS.
+S.setdefault('navigation_open', False)
+if st.button(t('إغلاق القائمة') if S.navigation_open else t('فتح القائمة'), key='navigation_toggle'):
+    S.navigation_open = not S.navigation_open
+    st.rerun()
 _side = 'right' if _is_ar else 'left'
 _other = 'left' if _is_ar else 'right'
+_drawer_width = '260px' if S.navigation_open else '0px'
+_drawer_display = 'block' if S.navigation_open else 'none'
 st.markdown(f"""<style>
-[data-testid=stSidebar] {{position:fixed!important;top:0;bottom:0;{_side}:0!important;{_other}:auto!important;margin:0!important;transform:none!important;z-index:999;}}
-[data-testid=stSidebar]:is([aria-expanded=false],[data-collapsed=true]) {{width:0!important;min-width:0!important;max-width:0!important;visibility:hidden!important;overflow:hidden!important;box-shadow:none!important;}}
-[data-testid=stSidebar]:is([aria-expanded=true],[data-collapsed=false]) {{visibility:visible!important;width:260px!important;min-width:260px!important;max-width:260px!important;}}
-@media(min-width:769px) {{
-[data-testid=stAppViewContainer]:has([data-testid=stSidebar]:is([aria-expanded=true],[data-collapsed=false])) [data-testid=stMain] {{margin-{_side}:260px!important;}}
-}}
+[data-testid=stAppViewContainer] {{flex-direction:row!important;}}
+[data-testid=stMain] {{flex:1 1 auto!important;min-width:0!important;margin:0!important;}}
+[data-testid=stMainBlockContainer],[data-testid=stSidebar],[data-testid=stChatInput] textarea {{direction:{_dir};}}
+[data-testid=stTextInput] input,[data-testid=stNumberInput] input,[data-testid=stTextArea] textarea {{text-align:{_align};}}
+[data-testid=stSidebar] {{display:{_drawer_display}!important;visibility:visible!important;position:fixed!important;top:0;bottom:0;{_side}:0!important;{_other}:auto!important;margin:0!important;transform:none!important;width:{_drawer_width}!important;min-width:{_drawer_width}!important;max-width:min(260px,85vw)!important;z-index:999;}}
+[data-testid=stSidebarContent] {{width:100%!important;padding-top:3.5rem!important;}}
+[data-testid=stSidebarCollapseButton],[data-testid=stExpandSidebarButton] {{display:none!important;}}
+.st-key-navigation_toggle {{position:fixed!important;top:0.65rem!important;{_side}:1rem!important;{_other}:auto!important;width:auto!important;z-index:10001!important;}}
+@media(min-width:769px) {{[data-testid=stMain] {{margin-{_side}:{_drawer_width}!important;}}}}
+.eyebrow {{direction:ltr;text-align:{_align};}}
 </style>""",unsafe_allow_html=True)
 
 PAGES = ['نظرة عامة', 'المساعد الذكي', 'التحويلات', 'القروض', 'إدارة الحسابات', 'المعرفة والسياسات', 'سجل العمليات', 'المستشار المالي']

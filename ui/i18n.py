@@ -926,3 +926,6 @@ EN.update({
 })
 
 EN.update({'اسأل المساعد عن التفاصيل': 'Ask the assistant for details', 'المراجع الخارجية التالية منفصلة عن قواعد SAM-BANK التجريبية.': 'The external references below are separate from SAM-BANK demo rules.'})
+
+# Navigation drawer controls.
+EN.update({'فتح القائمة': 'Open menu', 'إغلاق القائمة': 'Close menu'})
