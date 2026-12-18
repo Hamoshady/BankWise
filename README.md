@@ -8,6 +8,10 @@ SAM-BANK combines a FastAPI backend, a Streamlit interface, PostgreSQL, document
 
 [Getting started بالعربي](docs/team_setup.md) · [Model weights](https://github.com/Hamoshady/BankWise/releases/tag/models-20261122-v1) · [API contract](docs/api_contract.md)
 
+## Project demo | فيديو المشروع
+
+https://github.com/user-attachments/assets/5a4a76ff-b3fb-4a76-a4ad-b2abc1c5d134
+
 ## What you can do
 
 - Sign in with a username, password, and a single-use OTP. The shared development setup displays the OTP locally; it does not send a real SMS.
