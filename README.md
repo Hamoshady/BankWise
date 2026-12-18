@@ -8,12 +8,6 @@ SAM-BANK combines a FastAPI backend, a Streamlit interface, PostgreSQL, document
 
 [Getting started بالعربي](docs/team_setup.md) · [Model weights](https://github.com/Hamoshady/BankWise/releases/tag/models-20261122-v1) · [API contract](docs/api_contract.md)
 
-## Project demo | فيديو المشروع
-
-[▶ Download the project demo (MP4) · تحميل فيديو شرح المشروع](https://github.com/Hamoshady/BankWise/releases/download/demo-20261218/SAM-BANK-demo.mp4)
-
-Recorded on **18 December 2026**. The video is hosted in [GitHub Releases](https://github.com/Hamoshady/BankWise/releases/tag/demo-20261218) (about 115 MB). Download it to watch the walkthrough.
-
 ## What you can do
 
 - Sign in with a username, password, and a single-use OTP. The shared development setup displays the OTP locally; it does not send a real SMS.
