@@ -1,5 +1,6 @@
 from i18n import t, localized_format
 """Customer administration: each mutation is explicitly submitted by staff."""
+import base64
 import streamlit as st
 from client import APIError
 ROOT = '/api/v1/customers'
@@ -18,7 +19,7 @@ def page(client):
         selected = st.selectbox(t('العميل'), rows, format_func=localized_format(lambda u: u['username'] + (' · مفعّل' if u['active'] else ' · معطّل')))
         uid = selected['id']; endpoint = ROOT + '/' + uid
         if selected['accounts']: st.dataframe(t(selected['accounts']), hide_index=True)
-        if st.button(t('عرض بيانات التسجيل والـOCR'), key='customer_profile_' + uid):
+        if st.button(t('عرض بيانات التسجيل وKYC'), key='customer_profile_' + uid):
             registration = client.request('GET', endpoint + '/profile')['registration']
             if registration is None:
                 st.info(t('لا توجد بيانات تسجيل محفوظة لهذا العميل؛ قد يكون حسابًا تجريبيًا قديمًا.'))
@@ -30,14 +31,14 @@ def page(client):
                 st.write(t('تاريخ التسجيل: ' + registration['created_at']))
                 st.write(t('موبايل التسجيل: ' + str(registration.get('signup_phone') or 'غير محفوظ')))
                 display_details(registration)
-                st.subheader('نتيجة OCR الأصلية')
-                if registration.get('ocr') is None:
-                    st.info(t('نتيجة OCR الأصلية غير محفوظة لهذا الطلب القديم. البيانات المعروضة أعلاه هي بيانات التسجيل النهائية، وقد تتضمن تصحيحات العميل.'))
-                else:
-                    st.json(registration['ocr'])
-                if registration.get('flags'):
-                    st.caption(t('ملاحظات المراجعة'))
-                    st.write(t(registration['flags']))
+                left, right = st.columns(2)
+                for key, column, caption in [('front', left, 'وش البطاقة'), ('back', right, 'ظهر البطاقة')]:
+                    if registration.get(key):
+                        column.image(base64.b64decode(registration[key]), caption=t(caption))
+                if registration.get('selfie'):
+                    st.image(base64.b64decode(registration['selfie']), caption=t('صورة صاحب الحساب من الكاميرا'), width=360)
+                if not all(registration.get(key) for key in ('front', 'back', 'selfie')):
+                    st.info(t('بعض صور التسجيل غير محفوظة لهذا العميل.'))
         with st.form('customer_edit_' + uid):
             username = st.text_input(t('اسم المستخدم'), value=selected['username'], max_chars=64)
             phone = st.text_input(t('الموبايل'), value=selected['phone'], max_chars=20)

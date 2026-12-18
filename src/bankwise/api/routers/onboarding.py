@@ -406,9 +406,10 @@ def decide(app_id: UUID, body: Decision, request: Request, principal=Depends(rev
         else:
             row.status = body.decision
         row.reason = body.reason; row.reviewer_id = UUID(principal.subject_id)
-        if body.decision != 'needs_information':
+        # Approved evidence stays encrypted until the customer is deleted.
+        if body.decision not in {'needs_information', 'approved'}:
             data.pop('front', None); data.pop('back', None); data.pop('selfie',None)
-            if body.decision != 'approved': data.pop('ocr', None)
+            data.pop('ocr', None)
             row.encrypted_data = encode(request, data)
         security.record_access('onboarding.' + row.status, principal.subject_id)
         return view(row)

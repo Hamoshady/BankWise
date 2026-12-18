@@ -27,25 +27,11 @@ with _lang_col:
 _is_ar = language() == 'ar'
 _dir = 'rtl' if _is_ar else 'ltr'
 _align = 'right' if _is_ar else 'left'
-# Own the drawer state instead of mixing native collapse offsets with RTL CSS.
-S.setdefault('navigation_open', False)
-if st.button(t('إغلاق القائمة') if S.navigation_open else t('فتح القائمة'), key='navigation_toggle'):
-    S.navigation_open = not S.navigation_open
-    st.rerun()
-_side = 'right' if _is_ar else 'left'
-_other = 'left' if _is_ar else 'right'
-_drawer_width = '260px' if S.navigation_open else '0px'
-_drawer_display = 'block' if S.navigation_open else 'none'
+# Keep Streamlit's native sidebar layout and collapse controls together.
+# Overriding its position/width or hiding native buttons breaks reopening.
 st.markdown(f"""<style>
-[data-testid=stAppViewContainer] {{flex-direction:row!important;}}
-[data-testid=stMain] {{flex:1 1 auto!important;min-width:0!important;margin:0!important;}}
-[data-testid=stMainBlockContainer],[data-testid=stSidebar],[data-testid=stChatInput] textarea {{direction:{_dir};}}
+[data-testid=stMainBlockContainer],[data-testid=stSidebar] [data-testid=stMarkdownContainer],[data-testid=stChatInput] textarea {{direction:{_dir};}}
 [data-testid=stTextInput] input,[data-testid=stNumberInput] input,[data-testid=stTextArea] textarea {{text-align:{_align};}}
-[data-testid=stSidebar] {{display:{_drawer_display}!important;visibility:visible!important;position:fixed!important;top:0;bottom:0;{_side}:0!important;{_other}:auto!important;margin:0!important;transform:none!important;width:{_drawer_width}!important;min-width:{_drawer_width}!important;max-width:min(260px,85vw)!important;z-index:999;}}
-[data-testid=stSidebarContent] {{width:100%!important;padding-top:3.5rem!important;}}
-[data-testid=stSidebarCollapseButton],[data-testid=stExpandSidebarButton] {{display:none!important;}}
-.st-key-navigation_toggle {{position:fixed!important;top:0.65rem!important;{_side}:1rem!important;{_other}:auto!important;width:auto!important;z-index:10001!important;}}
-@media(min-width:769px) {{[data-testid=stMain] {{margin-{_side}:{_drawer_width}!important;}}}}
 .eyebrow {{direction:ltr;text-align:{_align};}}
 </style>""",unsafe_allow_html=True)
 
@@ -807,30 +793,7 @@ else:
             S.page = pages[0]
         st.radio(t('التنقل'), pages, key='page', label_visibility='collapsed', format_func=t)
         st.divider()
-        st.write(t('مرحبًا، **' + S.username + '**'))
-        st.caption(t('جلسة شخصية آمنة'))
-        with st.expander(t('استكمال طلب سابق')):
-            if st.button(t('اعرض آخر طلباتي')):
-                result = attempt(lambda: api().request('GET', '/api/v1/assistant/recent-conversations'))
-                if result: S.recent_conversations = result['conversations']
-            recent = [r for r in S.get('recent_conversations', []) if r.get('dataset', 'demo') != 'berka']
-            if recent:
-                labels = {'completed':'مكتمل', 'needs_input':'بيانات ناقصة', 'awaiting_confirmation':'ينتظر تأكيدك', 'cancelled':'ملغي', 'expired':'انتهت صلاحيته'}
-                selected = st.selectbox(t('اختار الطلب'), range(len(recent)), format_func=localized_format(lambda i: recent[i]['updated_at'][:16].replace('T',' ') + ' · ' + labels.get(recent[i]['status'], 'طلب سابق')))
-                if st.button(t('استكمل الطلب')):
-                    conversation = recent[selected]['id']
-                    result = attempt(lambda: api().request('GET', '/api/v1/assistant/conversations/' + conversation))
-                    if result:
-                        S.conversation = conversation
-                        S.history = result.get('messages') or [{'role': 'assistant', 'response': result}]
-                        S.missing = result.get('missing', [])
-                        S.pending = result.get('operation')
-                        S.pending_conversation = conversation
-                        S.chat_dataset = result.get('dataset', 'demo')
-                        S['chat_source'] = 'عينة Berka التاريخية · CZK' if S.chat_dataset == 'berka' else 'حسابات المحاكاة · EGP'
-                        S.navigate_to = PAGES[1]
-                        S.pop('demo_code', None)
-                        st.rerun()
+
         if st.button(t('تسجيل الخروج'), use_container_width=True):
             try:
                 api().request('POST', '/api/v1/auth/logout', payload={})

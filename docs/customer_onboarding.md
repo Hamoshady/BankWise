@@ -49,8 +49,11 @@ Keyed HMAC fingerprints enforce phone/identity uniqueness without storing an unk
 Preserve the review key across restarts. Pending application evidence expires seven days after its
 latest image upload (initial drafts expire seven days after creation). A periodic API maintenance
 job purges expired draft/pending evidence within about one minute while the API is running, and on
-startup. Images are removed on approval/rejection. Approved applications retain encrypted original OCR
-and final profile data for staff customer-service viewing; rejected applications discard OCR. Cancellation clears application data. Rejected payloads are purged on their expiry date.
+startup. Rejected applications discard images and OCR. Approved applications retain encrypted card
+images, selfie, original OCR and final profile data until customer deletion. The staff customer profile
+shows final registration/KYC fields and images without raw OCR or technical review flags. Images removed
+by older versions cannot be restored. Permanent customer deletion removes cards before accounts and
+clears the related application/evidence, transactions, assistant state, and user-owned database records. Cancellation clears application data. Rejected payloads are purged on their expiry date.
 
 Duplicate identity checks cover identities enrolled through this new workflow. Legacy verified users
 whose national IDs were deliberately never retained cannot be matched retroactively; their approved

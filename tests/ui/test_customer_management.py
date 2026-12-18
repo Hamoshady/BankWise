@@ -16,7 +16,7 @@ def harness():
             row={'id':'synthetic','username':'test_customer','phone':'','active':True,'accounts':[{'account_number':'100100000001','balance':'100'}]}
             if method=='POST' and path.endswith('/search'):
                 return {'customers':[] if st.session_state.get('deleted') else [row]}
-            if path.endswith('/profile'): return {'registration':None}
+            if path.endswith('/profile'): return {'registration':st.session_state.get('registration')}
             if method=='GET': return {**row,'transactions_to_delete':2}
             if method=='DELETE': st.session_state.deleted=True
             return {'updated':True}
@@ -51,7 +51,7 @@ def test_search_national_id_and_profile():
     searches=[c for c in at.session_state.calls if c[1].endswith('/search')]
     assert searches[-1][2]['payload']['query']=='29901010101010'
     assert not any('29901010101010' in c[1] for c in at.session_state.calls)
-    next(b for b in at.button if b.label=='عرض بيانات التسجيل والـOCR').click().run()
+    next(b for b in at.button if b.label=='عرض بيانات التسجيل وKYC').click().run()
     assert not at.exception
     assert any('لا توجد بيانات تسجيل' in i.value for i in at.info)
 
@@ -104,3 +104,26 @@ def test_phone_cooldown_without_red_error(monkeypatch):
     at.run()
     assert not at.button[0].disabled
     assert len(calls)==1
+
+
+def test_registration_shows_kyc_and_images_without_raw_ocr():
+    import base64
+    from io import BytesIO
+    from PIL import Image
+    buffer = BytesIO()
+    Image.new('RGB', (10, 10), 'white').save(buffer, format='PNG')
+    encoded = base64.b64encode(buffer.getvalue()).decode()
+    at = AppTest.from_function(harness)
+    at.session_state['registration'] = {
+        'status': 'active', 'reference': 'BW-SYNTHETIC', 'created_at': '2026-12-16',
+        'fields': {'full_name': 'Synthetic Customer'}, 'kyc': {'email': 'synthetic@example.com'},
+        'front': encoded, 'back': encoded, 'selfie': encoded,
+        'ocr': {'request_id': 'should-not-render'}, 'flags': ['manual_identity_review_required'],
+    }
+    at.run()
+    next(b for b in at.button if b.label == 'عرض بيانات التسجيل وKYC').click().run()
+    assert not at.exception and not at.get('json')
+    assert len(at.get('image')) == 3
+    rendered = ' '.join(item.value for item in at.markdown)
+    assert 'Synthetic Customer' in rendered and 'synthetic@example.com' in rendered
+    assert 'manual_identity_review_required' not in rendered and 'should-not-render' not in rendered

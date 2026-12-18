@@ -150,8 +150,8 @@ def test_national_id_search_and_saved_registration(setup):
     data=result.json()['registration']
     assert data['fields']['national_id']==DATA['national_id']
     assert data['kyc']['email']==DATA['email']
-    assert isinstance(data['ocr'],dict)
-    assert 'front' not in data and 'session_digest' not in data
+    assert all(data.get(key) for key in ('front', 'back', 'selfie'))
+    assert 'ocr' not in data and 'flags' not in data and 'session_digest' not in data
     assert a.client.get(ROOT+'/'+uid+'/profile',headers=a.headers()).status_code==403
     assert a.client.post(ROOT+'/search',headers=a.headers(),json={'query':DATA['national_id']}).status_code==403
     assert a.client.post(ROOT+'/search',headers=a.staff,json={'query':'29901010101011'}).json()['customers']==[]
@@ -169,7 +169,7 @@ def test_legacy_missing_registration_and_ocr(customers):
         s.add(OnboardingApplication(user_id=uid,phone_digest='synthetic-digest',status='active',
             expires_at=now()+timedelta(days=7),encrypted_data=encode(request,{'fields':{'full_name':'Synthetic'}})))
     data=a.client.get(ROOT+'/'+str(uid)+'/profile',headers=a.staff).json()['registration']
-    assert data['ocr'] is None and data['fields']['full_name']=='Synthetic'
+    assert data['front'] is None and data['fields']['full_name']=='Synthetic'
 
 
 def test_staff_reads_do_not_exhaust_deposit_budget(customers):
@@ -213,3 +213,29 @@ def test_mixed_customer_deletion_clears_graph_and_phone_drafts(customers):
     code=a.client.get('/api/v1/onboarding/dev/otp/'+cid).json()['otp']
     result=a.client.post('/api/v1/onboarding/phone/verify',json={'challenge_id':cid,'otp':code})
     assert result.status_code==200 and result.json()['status']=='draft'
+
+
+def test_delete_cards_and_cascaded_customer_data(customers):
+    from datetime import datetime, timedelta, timezone
+    from bankwise.database.models import DemoCard, FinancialProfile, PasswordResetChallenge, RagDocument, RagChunk
+    a = customers
+    uid, other = a.customer_ids
+    expires = datetime.now(timezone.utc) + timedelta(minutes=5)
+    with a.db.session() as s, s.begin():
+        for owner, account, number in [(uid, a.account_ids[0], '4000000000000001'), (other, a.account_ids[1], '4000000000000002')]:
+            s.add(DemoCard(owner_id=owner, account_id=account, request_id=uuid4(), number=number, kind='debit', credit_limit=0))
+            document = RagDocument(owner_id=owner, source='synthetic', model_id='synthetic')
+            s.add(document); s.flush()
+            s.add(RagChunk(document_id=document.id, chunk_id='1', text='Synthetic knowledge', embedding=[0.0]*16, dimension=16))
+            s.add(FinancialProfile(owner_id=owner, values={'income': 100}))
+            s.add(PasswordResetChallenge(user_id=owner, phone='+201055555001', otp_hash='synthetic', expires_at=expires))
+    token = a.app.state.runtime.service.issue_token(Principal(str(uid), frozenset({'customer'})))
+    response = a.client.request('DELETE', ROOT+'/'+str(uid), headers=a.staff, json={'confirmation':'client_0','confirmed':True})
+    assert response.status_code == 200, response.text
+    with a.db.session() as s:
+        assert s.get(User, uid) is None
+        for model, column in [(RagDocument, RagDocument.owner_id), (DemoCard, DemoCard.owner_id), (FinancialProfile, FinancialProfile.owner_id), (PasswordResetChallenge, PasswordResetChallenge.user_id)]:
+            assert s.scalar(select(func.count()).select_from(model).where(column == uid)) == 0
+            assert s.scalar(select(func.count()).select_from(model).where(column == other)) == 1
+        assert s.scalar(select(func.count()).select_from(RagChunk)) == 1
+    assert a.client.get('/api/v1/onboarding/mine', headers={'Authorization':'Bearer '+token}).status_code == 401

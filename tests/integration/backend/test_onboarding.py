@@ -99,7 +99,7 @@ def test_full_review_activation_and_idempotent_deposit(setup):
         assert s.get(DemoAccount,old_account).balance==123456
         row=s.get(OnboardingApplication,UUID(app['id']))
         data=__import__('json').loads(Fernet(api.app.state.review_key.encode()).decrypt(row.encrypted_data))
-        assert 'front' not in data and 'back' not in data
+        assert all(data.get(key) for key in ('front', 'back', 'selfie'))
     payload={'account_id':str(account_id),'amount':'5000.00','operation_id':str(uuid4()),'note':'Synthetic demo funding','confirmed':True}
     assert api.client.post(ROOT+'/deposit',headers=login(api,'new_customer'),json=payload).status_code==403
     with ThreadPoolExecutor(max_workers=2) as pool:

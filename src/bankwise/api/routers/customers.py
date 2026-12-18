@@ -13,7 +13,7 @@ from bankwise.database.accounts import normalize_username
 from bankwise.database.financial_schema import grants
 from bankwise.database.graph_schema import checkpoints, writes
 from bankwise.database.models import (User, UserRole, DemoCustomer, DemoAccount, DemoTransaction,
-    DemoDeposit, DemoLoan, AssistantConversation, AssistantOperation, AssistantAudit,
+    DemoDeposit, DemoLoan, DemoCard, AssistantConversation, AssistantOperation, AssistantAudit,
     IdentityReview, IdentityRequest, OnboardingApplication, SignupChallenge, OtpChallenge)
 
 router = APIRouter(prefix='/api/v1/customers', tags=['customers'])
@@ -80,12 +80,12 @@ def profile(uid: UUID, request: Request, actor=Depends(reader), session=Depends(
     if not app:
         return {**result, 'registration': None}
     data = decode(request, app)
-    # Explicit allowlist: never expose application tokens, OTPs or encoded card images.
+    # Staff-only allowlist: never expose application tokens or OTPs.
     return {**result, 'registration': {
         'status': app.status, 'reference': 'BW-' + str(app.id).upper(),
         'created_at': app.created_at.isoformat(), 'phone_verified': app.phone_verified,
         'fields': data.get('fields', {}), 'kyc': data.get('kyc', {}),
-        'ocr': data.get('ocr'), 'flags': data.get('flags', []),
+        'front': data.get('front'), 'back': data.get('back'), 'selfie': data.get('selfie'),
         'signup_phone': data.get('phone'), 'reason': app.reason}}
 
 class Edit(Input):
@@ -156,7 +156,7 @@ def remove(uid: UUID, body: Removal, request: Request, actor=Depends(manager), s
     sandbox(request)
     with session.begin():
         # Serialize demo maintenance with banking writes; never lock historical dataset tables.
-        session.execute(text('LOCK TABLE users, demo_customers, demo_accounts, demo_transactions, demo_deposits, onboarding_applications, assistant_conversations, assistant_operations, identity_reviews, assistant_graph_checkpoints, assistant_graph_writes IN SHARE ROW EXCLUSIVE MODE'))
+        session.execute(text('LOCK TABLE users, demo_customers, demo_accounts, demo_cards, demo_transactions, demo_deposits, onboarding_applications, assistant_conversations, assistant_operations, identity_reviews, assistant_graph_checkpoints, assistant_graph_writes IN SHARE ROW EXCLUSIVE MODE'))
         user = target(session, uid, actor)
         if not body.confirmed or body.confirmation != user.username: raise InvalidInputError()
         accounts = list(session.scalars(select(DemoAccount.id).where(DemoAccount.owner_id == uid)))
@@ -184,6 +184,8 @@ def remove(uid: UUID, body: Removal, request: Request, actor=Depends(manager), s
             (OnboardingApplication, OnboardingApplication.id.in_(apps)),
             (IdentityReview, IdentityReview.owner_id == uid),
             (IdentityRequest, IdentityRequest.owner_id == uid),
+            # Cards reference both the user and account and must be removed first.
+            (DemoCard, or_(DemoCard.owner_id == uid, DemoCard.account_id.in_(accounts))),
             (DemoAccount, DemoAccount.owner_id == uid),
             (DemoCustomer, DemoCustomer.owner_id == uid),
             (OtpChallenge, OtpChallenge.user_id == uid),
